@@ -1,3 +1,4 @@
+import { limitStatus } from "./budget";
 import { formatMonthLabel, num, resolveSystemCategory } from "./finance";
 
 export function download(name, text, type) {
@@ -32,7 +33,7 @@ export function buildCSV(months) {
     const month = months[ym];
     (month.fixedExpenses || []).forEach((e) => rows.push([label, e.category, "", num(e.amount), "קבוע"]));
     (month.variableExpenses || []).forEach((e) => rows.push([label, e.category, resolveSystemCategory(e.category), num(e.actual), "משתנה"]));
-    (month.categories || []).forEach((c) => rows.push([label, c.name, "", num(c.spent), "קטגוריה (מעקב בלבד)"]));
+    limitStatus(month).forEach((l) => rows.push([label, l.name, "", l.used, "תקציב (מעקב בלבד)"]));
   });
   return "\uFEFF" + rows.map((r) => r.map(cell).join(",")).join("\n");
 }

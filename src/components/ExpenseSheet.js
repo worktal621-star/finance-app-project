@@ -3,7 +3,8 @@ import { Trash2 } from "lucide-react";
 import { parseAmount } from "../lib/amount";
 import { cycleRange, formatMonthLabel, num, suggestedCategories } from "../lib/finance";
 import { AmountPad } from "./AmountPad";
-import { Field, Sheet, categoryColor, inputCls, primaryCls } from "./ui";
+import { CategoryPicker } from "./CategoryPicker";
+import { Field, Sheet, inputCls, primaryCls } from "./ui";
 
 const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
@@ -21,7 +22,6 @@ export const ExpenseSheet = ({ item, month, months, onSave, onDelete, onClose })
     const list = suggestedCategories(months);
     return item?.category && !list.includes(item.category) ? [item.category, ...list] : list;
   });
-  const [custom, setCustom] = useState(false);
 
   const value = parseAmount(amount);
   const missing = value === null ? "הקלד סכום" : !category.trim() ? "בחר קטגוריה" : "";
@@ -33,20 +33,11 @@ export const ExpenseSheet = ({ item, month, months, onSave, onDelete, onClose })
     if (onSave(fields, target)) onClose();
   };
   const text = { onFocus: () => setTyping(true), onKeyDown: (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } } };
-  const chip = (on) => `flex-shrink-0 min-h-[44px] px-3.5 rounded-full border text-sm font-medium flex items-center gap-2 ${on ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-300 text-slate-700"}`;
 
   return (
     <Sheet title={item ? "עריכת הוצאה" : "הוצאה חדשה"} onClose={onClose}>
       <AmountPad label="סכום ההוצאה" value={amount} onChange={setAmount} onEnter={submit} onActive={() => setTyping(false)} showKeys={!typing}>
-        <div role="group" aria-label="קטגוריה" className="flex gap-2 overflow-x-auto no-scrollbar -mx-5 px-5 py-1">
-          {chips.map((c) => (
-            <button key={c} type="button" aria-pressed={!custom && category === c} onClick={() => { setCategory(c); setCustom(false); }} className={chip(!custom && category === c)}>
-              <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: categoryColor(c) }} />{c}
-            </button>
-          ))}
-          <button type="button" aria-pressed={custom} onClick={() => { setCustom(true); setCategory(""); }} className={chip(custom)}>קטגוריה אחרת</button>
-        </div>
-        {custom && <Field label="שם הקטגוריה"><input {...text} className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)} placeholder="למשל: מסעדות" autoFocus /></Field>}
+        <CategoryPicker chips={chips} value={category} onChange={setCategory} input={text} />
       </AmountPad>
       <Field label="תיאור (לא חובה)"><input {...text} className={inputCls} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="למשל: קניות בסופר" /></Field>
       <div className="grid grid-cols-2 gap-3">

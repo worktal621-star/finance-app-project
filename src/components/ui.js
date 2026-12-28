@@ -109,3 +109,23 @@ export const CATEGORY_COLORS = {
   אחר: "#94a3b8",
 };
 export const categoryColor = (name) => CATEGORY_COLORS[name] || CATEGORY_COLORS["אחר"];
+
+export const Initial = ({ name, color }) => (
+  <span aria-hidden="true" className="w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-slate-900" style={{ backgroundColor: `${color || categoryColor(name)}55` }}>
+    {String(name || "?").charAt(0)}
+  </span>
+);
+
+// The indigo area under the header. It carries the one figure a screen is about.
+export const Band = ({ children }) => (
+  <div className="on-brand bg-indigo-700 text-white rounded-b-3xl"><div className="max-w-lg mx-auto px-5 pt-4 pb-5">{children}</div></div>
+);
+
+// A big amount that shrinks before it can overflow a narrow phone.
+export const Headline = ({ value, ...props }) => {
+  const { length } = money(value);
+  return (
+    <p {...props} className={`font-bold leading-tight ${length > 10 ? "text-4xl" : length > 7 ? "text-5xl" : "text-6xl"} ${value < 0 ? "text-rose-200" : ""}`}><Money value={value} /></p>
+  );
+};
+export const Page = ({ children }) => <div className="max-w-lg mx-auto px-4 pt-4 space-y-4">{children}</div>;

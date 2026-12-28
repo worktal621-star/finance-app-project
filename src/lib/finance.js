@@ -36,11 +36,12 @@ export function calcAutoEstimate(item, months, beforeMonth) {
   if (item.estimatedManual) return num(item.estimated);
   const sysCategory = resolveSystemCategory(item.category);
   const sorted = Object.keys(months).filter((ym) => ym < beforeMonth).sort().reverse().slice(0, 3);
-  const actuals = sorted
-    .flatMap((ym) => (months[ym].variableExpenses || []).filter((e) => resolveSystemCategory(e.category) === sysCategory).map((e) => num(e.actual)))
+  // One total per month, so the result is a monthly average and not an average purchase.
+  const totals = sorted
+    .map((ym) => (months[ym].variableExpenses || []).filter((e) => resolveSystemCategory(e.category) === sysCategory).reduce((s, e) => s + num(e.actual), 0))
     .filter((v) => v > 0);
-  if (actuals.length === 0) return 0;
-  return Math.round(actuals.reduce((s, v) => s + v, 0) / actuals.length);
+  if (totals.length === 0) return 0;
+  return Math.round(totals.reduce((s, v) => s + v, 0) / totals.length);
 }
 
 // "-₪1,234.50", or "₪1,234" for whole shekels. Show it inside <Money> so the sign stays on the correct side in Hebrew.
@@ -62,8 +63,11 @@ export function suggestedCategories(months, limit = 10) {
   Object.values(months).forEach((m) => (m.variableExpenses || []).forEach((e) => {
     if (e.category) counts[e.category] = (counts[e.category] || 0) + 1;
   }));
+  // A category with a spending limit is offered even before its first expense.
+  const limited = Object.values(months).flatMap((m) => (m.categories || []).map((c) => c.name)).filter((name) => name && !counts[name]);
   const used = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
-  return [...new Set([...used, ...SYSTEM_CATEGORIES])].slice(0, Math.max(limit, SYSTEM_CATEGORIES.length));
+  const names = [...new Set([...used, ...SYSTEM_CATEGORIES])].slice(0, Math.max(limit, SYSTEM_CATEGORIES.length));
+  return [...new Set([...names, ...limited])];
 }
 
 // Newest first. Items without a date go last, and ties keep the later-entered one first.

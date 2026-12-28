@@ -1,142 +1,35 @@
-import { num } from "./finance";
+import { categoryTotals } from "./budget";
+import { MIN_DAYS } from "./cycle";
+import { money } from "./finance";
 
-// Rule-based insights: the three most important ones, in order.
-export function generateInsights({ salaryNum, totalFixed, actualTotal, remainingActual, savingGoal, variableExpenses, store, activeMonth }) {
-  const insights = [];
-  const totalActual = totalFixed + actualTotal;
-  const savingGoalNum = num(savingGoal);
+// Short observations, the most important first. Everything here is stated from recorded
+// expenses; the forecast itself is shown on its own.
+export function generateInsights({ income, balance, goal, variable, expenses, limits, usual, progress }) {
+  const list = [];
+  const { day, days, current } = progress;
+  const add = (id, tone, text) => list.push({ id, tone, text });
 
-  const prevMonths = Object.keys(store.months)
-    .filter((ym) => ym < activeMonth)
-    .sort()
-    .reverse()
-    .slice(0, 3);
+  if (income > 0 && balance < 0) add("over", "bad", `ההוצאות עברו את המשכורת ב-${money(-balance)}.`);
 
-  const prevAvgTotal = prevMonths.length > 0
-    ? prevMonths.reduce((s, ym) => {
-        const mv = (store.months[ym].variableExpenses || []).reduce((a, i) => a + num(i.actual), 0);
-        return s + mv;
-      }, 0) / prevMonths.length
-    : null;
-
-  // תחזית לסוף חודש
-  if (salaryNum > 0) {
-    const pct = (totalActual / salaryNum) * 100;
-    if (remainingActual > 0) {
-      insights.push({
-        id: "forecast-positive",
-        type: "forecast",
-        priority: pct > 80 ? 1 : 3,
-        icon: "trending-up",
-        color: pct > 80 ? "amber" : "emerald",
-        text: `בקצב הנוכחי תסיים את החודש עם ₪${remainingActual.toLocaleString()} פנויים`,
-      });
-    } else {
-      insights.push({
-        id: "forecast-negative",
-        type: "forecast",
-        priority: 0,
-        icon: "alert",
-        color: "red",
-        text: `ההוצאות עברו את ההכנסה ב-₪${Math.abs(remainingActual).toLocaleString()} החודש`,
-      });
-    }
+  if (current && day > MIN_DAYS) {
+    limits.filter((l) => !l.manual && l.budget > 0 && l.used > 0 && l.used <= l.budget && (l.used / day) * days > l.budget)
+      .forEach((l) => add(`pace-${l.id}`, "warn", `${l.name}: בקצב הזה תעבור את התקרה של ${money(l.budget)}. נשארו ${money(l.left)}.`));
   }
 
-  // השוואה לחודשים קודמים
-  if (prevAvgTotal !== null && actualTotal > 0) {
-    const diff = actualTotal - prevAvgTotal;
-    const diffPct = Math.abs(Math.round((diff / prevAvgTotal) * 100));
-    if (diff > 0 && diffPct > 10) {
-      insights.push({
-        id: "vs-prev-higher",
-        type: "behavior",
-        priority: 1,
-        icon: "trending-up",
-        color: "red",
-        text: `ההוצאות המשתנות גבוהות ב-${diffPct}% לעומת הממוצע האחרון`,
-      });
-    } else if (diff < 0 && diffPct > 10) {
-      insights.push({
-        id: "vs-prev-lower",
-        type: "behavior",
-        priority: 2,
-        icon: "trending-down",
-        color: "emerald",
-        text: `הצלחת לצמצם הוצאות ב-${diffPct}% לעומת הממוצע — כל הכבוד!`,
-      });
-    }
+  if (usual > 0 && variable > 0 && (!current || day > MIN_DAYS)) {
+    const pct = Math.round(((variable - usual) / usual) * 100);
+    const base = current ? `${money(Math.round(usual))} בממוצע עד אותו יום בחודשים הקודמים` : `${money(Math.round(usual))} בממוצע בחודשים שלפניו`;
+    if (pct > 10) add("more", "warn", `הוצאת ${pct}% יותר מהרגיל, לעומת ${base}.`);
+    if (pct < -10) add("less", "good", `הוצאת ${-pct}% פחות מהרגיל, לעומת ${base}.`);
   }
 
-  // קטגוריה הכי יקרה
-  if (variableExpenses.length > 0) {
-    const sorted = [...variableExpenses].sort((a, b) => num(b.actual) - num(a.actual));
-    const top = sorted[0];
-    if (num(top.actual) > 0) {
-      const topPct = actualTotal > 0 ? Math.round((num(top.actual) / actualTotal) * 100) : 0;
-      insights.push({
-        id: "top-category",
-        type: "behavior",
-        priority: 2,
-        icon: "pie",
-        color: "violet",
-        text: `${top.category} היא ההוצאה הגבוהה ביותר — ₪${num(top.actual).toLocaleString()} (${topPct}% מסך ההוצאות)`,
-      });
-    }
+  const top = categoryTotals(expenses)[0];
+  if (top && top.total > 0 && variable > 0) {
+    const tenth = Math.round(top.total * 0.1);
+    const share = Math.min(100, Math.round((top.total / variable) * 100));
+    add("top", "info", `${top.name} היא הקטגוריה הגדולה: ${share}% מההוצאות המשתנות.${tenth > 0 ? ` צמצום של 10% בה חוסך ${money(tenth)}.` : ""}`);
   }
 
-  // יעד חיסכון
-  if (savingGoalNum > 0 && salaryNum > 0) {
-    if (remainingActual >= savingGoalNum) {
-      insights.push({
-        id: "goal-ok",
-        type: "saving",
-        priority: 2,
-        icon: "piggy",
-        color: "emerald",
-        text: `נראה שתעמוד ביעד החיסכון של ₪${savingGoalNum.toLocaleString()} החודש`,
-      });
-    } else if (remainingActual > 0) {
-      const gap = savingGoalNum - remainingActual;
-      insights.push({
-        id: "goal-gap",
-        type: "saving",
-        priority: 1,
-        icon: "target",
-        color: "amber",
-        text: `חסרים ₪${gap.toLocaleString()} להשגת יעד החיסכון החודשי`,
-      });
-    }
-  }
-
-  // המלצת חיסכון
-  if (variableExpenses.length > 0 && actualTotal > 0) {
-    const sorted = [...variableExpenses].sort((a, b) => num(b.actual) - num(a.actual));
-    const top = sorted[0];
-    const saving10 = Math.round(num(top.actual) * 0.1);
-    if (saving10 > 0) {
-      insights.push({
-        id: "save-tip",
-        type: "saving",
-        priority: 3,
-        icon: "lightbulb",
-        color: "indigo",
-        text: `צמצום של 10% ב${top.category} יחסוך לך ₪${saving10.toLocaleString()} בחודש`,
-      });
-    }
-  }
-
-  // יתרה פנויה לחיסכון
-  if (remainingActual > 500 && savingGoalNum === 0) {
-    insights.push({
-      id: "free-to-save",
-      type: "saving",
-      priority: 3,
-      icon: "piggy",
-      color: "emerald",
-      text: `נשאר לך ₪${remainingActual.toLocaleString()} פנויים — שקול להעביר חלק לחיסכון`,
-    });
-  }
-
-  return insights.sort((a, b) => a.priority - b.priority).slice(0, 3);
+  if (goal === 0 && balance > 500) add("save", "good", `יש יתרה של ${money(balance)} ולא הוגדר יעד חיסכון לחודש הזה.`);
+  return list.slice(0, 4);
 }

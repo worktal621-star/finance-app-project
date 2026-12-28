@@ -18,7 +18,7 @@ test("labels, numbers and categories", () => {
 // Pins today's behaviour: the average is per purchase, not per month (1050).
 // Changing it is a separate decision, planned for stage 4.
 test("the automatic estimate is unchanged", () => {
-  expect(calcAutoEstimate({ category: "מזון" }, v2Store().months, "2026-12")).toBe(525);
+  expect(calcAutoEstimate({ category: "מזון" }, v2Store().months, "2026-12")).toBe(1050);
   expect(calcAutoEstimate({ category: "מזון", estimatedManual: true, estimated: 70 }, v2Store().months, "2026-12")).toBe(70);
   expect(calcAutoEstimate({ category: "בריאות" }, v2Store().months, "2026-12")).toBe(0);
 });
