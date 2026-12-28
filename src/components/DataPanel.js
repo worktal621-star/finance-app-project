@@ -1,14 +1,15 @@
-import React, { useRef, useState } from "react";
-import { ChevronDown, Download, ShieldCheck, Upload } from "lucide-react";
+import React, { useRef, useState, useSyncExternalStore } from "react";
+import { ChevronDown, Download, ShieldCheck, Smartphone, Upload } from "lucide-react";
 import { formatMonthLabel, num } from "../lib/finance";
 import { buildCSV, download, downloadJSON, fileStamp } from "../lib/files";
+import { install, installPrompt } from "../lib/pwa";
 import { createBackup, readBackup, readReport, readSafetyCopy } from "../lib/storage";
 import { Modal } from "./ui";
 
 export const ERROR_TEXT = {
   unreadable: "הקובץ או הנתונים פגומים ואי אפשר לקרוא אותם.",
   invalid: "המבנה לא מתאים לנתונים של האפליקציה.",
-  newer: "הנתונים נשמרו בגרסה חדשה יותר של האפליקציה. רענן את הדף כדי לקבל אותה.",
+  newer: "הנתונים נשמרו בגרסה חדשה יותר של האפליקציה. רענן את הדף, ואם מופיעה הודעה על גרסה חדשה לחץ על עדכון.",
   mismatch: "ההשוואה בין הנתונים המקוריים לחדשים מצאה הבדל, ולכן ההעברה נעצרה.",
   write: "אין מקום פנוי בדפדפן, או שהשמירה בו חסומה.",
   blocked: "הדפדפן חוסם גישה לנתונים השמורים.",
@@ -97,10 +98,12 @@ const button = "w-full flex items-center justify-center gap-2 bg-white border bo
 
 export const DataPanel = ({ store, onRestore, onReset }) => {
   const [showCopy, setShowCopy] = useState(false);
+  const canInstall = useSyncExternalStore(installPrompt.subscribe, installPrompt.get);
   const report = readReport();
   const copy = readSafetyCopy();
   return (
     <div className="space-y-3">
+      {canInstall && <button onClick={install} className={button}><Smartphone className="w-4 h-4" /> התקנה במסך הבית</button>}
       <button onClick={() => downloadJSON(`tazrim-backup-${fileStamp()}.json`, createBackup(store))} className={button}>
         <Download className="w-4 h-4" /> גיבוי מלא לקובץ
       </button>
