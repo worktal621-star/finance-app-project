@@ -5,10 +5,11 @@
   "keywords": [],
   "main": "src/index.tsx",
   "dependencies": {
+    "@fontsource/ibm-plex-sans-hebrew": "^6.0.0",
+    "lucide-react": "1.8.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-scripts": "^5.0.0",
-    "lucide-react": "1.8.0",
     "workbox-core": "^6.6.0",
     "workbox-precaching": "^6.6.0",
     "workbox-routing": "^6.6.0"

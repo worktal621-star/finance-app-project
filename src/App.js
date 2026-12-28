@@ -1,19 +1,25 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { X, ChevronDown } from "lucide-react";
-import { SYSTEM_CATEGORIES, calcAutoEstimate, currentBillingMonth, formatMonthLabel, num } from "./lib/finance";
+import { X } from "lucide-react";
+import { calcAutoEstimate, currentBillingMonth, formatMonthLabel, num } from "./lib/finance";
 import {
-  emptyStore, ensureMonth, isMonthKey, newMonth, undoRemoval,
+  emptyStore, ensureMonth, isMonthKey, newMonth, putExpense, undoRemoval,
   updateMonth, updateRecurring, withItem, withoutItem,
 } from "./lib/store";
 import { KEYS, loadStore, readMain, replaceStore, saveChange } from "./lib/storage";
+import { AmountSheet } from "./components/AmountSheet";
 import { BottomNav } from "./components/BottomNav";
-import { errorText } from "./components/DataPanel";
+import { DataPanel, errorText } from "./components/DataPanel";
+import { ExpenseSheet } from "./components/ExpenseSheet";
+import { MonthHeader, TitleHeader } from "./components/MonthHeader";
 import { ErrorBoundary, RecoveryScreen } from "./components/Recovery";
-import { Field, Modal, inputCls } from "./components/ui";
+import { Field, Modal, inputCls, primaryCls, secondaryCls } from "./components/ui";
 import { BudgetScreen } from "./screens/BudgetScreen";
 import { ExpensesScreen } from "./screens/ExpensesScreen";
-import { HistoryScreen } from "./screens/HistoryScreen";
 import { HomeScreen } from "./screens/HomeScreen";
+import { InsightsScreen } from "./screens/InsightsScreen";
+
+// Without preventDefault the same key press would also activate the button that gets focus back.
+const onEnter = (e, action) => { if (e.key === "Enter") { e.preventDefault(); action(); } };
 
 const newId = () => Date.now() + Math.random();
 
@@ -49,10 +55,11 @@ function BudgetApp({ initialStore, initialError }) {
   const storeRef = useRef(initialStore);
   const show = (next) => { storeRef.current = next; setStore(next); };
   const [saveError, setSaveError] = useState(initialError || "");
-  const [toast, setToast] = useState(null); // { text, undo? }
+  const [toast, setToast] = useState(null); // { text, undo?, undoLabel? }
   const [currentMonth, setCurrentMonth] = useState(() => currentBillingMonth());
   const [activeMonth, setActiveMonth_] = useState(currentMonth);
-  const [activeTab, setActiveTab] = useState("home");
+  const [activeTab, setActiveTab_] = useState("home");
+  const setActiveTab = (tab) => { setActiveTab_(tab); window.scrollTo(0, 0); };
 
   // The only way to change data. Returns false, with the screen unchanged, if saving failed.
   const save = (change) => {
@@ -108,7 +115,6 @@ function BudgetApp({ initialStore, initialError }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const isCurrentMonth = activeMonth === currentMonth;
   const isPastMonth = activeMonth < currentMonth;
 
   const monthData = store.months[activeMonth] || newMonth(store);
@@ -121,7 +127,7 @@ function BudgetApp({ initialStore, initialError }) {
   const remove = (change, field, id, name) => {
     let before, after;
     if (!save((s) => { before = s; after = change(s); return after; })) return;
-    setToast({ text: `"${name}" נמחק`, undo: () => save(undoRemoval(before, after, field, id)) });
+    setToast({ text: `"${name}" נמחק`, undo: () => save(undoRemoval(before, after, field, id)), undoLabel: "ביטול מחיקה" });
   };
 
   const totalFixed = fixedExpenses.reduce((s, i) => s + num(i.amount), 0);
@@ -151,22 +157,14 @@ function BudgetApp({ initialStore, initialError }) {
     return saved;
   };
 
-  // salary
-  const [editingSalary, setEditingSalary] = useState(false);
-  const [salaryDraft, setSalaryDraft] = useState("");
-  const openSalaryEdit = () => { setSalaryDraft(salary); setEditingSalary(true); };
-  const commitSalary = () => { const value = parseFloat(salaryDraft) || ""; if (saveRecurring(() => ({ salary: value }))) setEditingSalary(false); };
-
-  // saving goal
-  const [editingGoal, setEditingGoal] = useState(false);
-  const [goalDraft, setGoalDraft] = useState("");
-  const openGoalEdit = () => { setGoalDraft(savingGoal); setEditingGoal(true); };
-  const commitGoal = () => { const value = parseFloat(goalDraft) || ""; if (saveMonth(() => ({ savingGoal: value }))) setEditingGoal(false); };
+  // salary and saving goal: "salary" | "goal" | null
+  const [amountSheet, setAmountSheet] = useState(null);
+  const saveSalary = (value) => saveRecurring(() => ({ salary: value }));
+  const saveGoal = (value) => saveMonth(() => ({ savingGoal: value }));
 
   // A half-typed salary or goal belongs to the month it was opened in.
   function setActiveMonth(ym) {
-    setEditingSalary(false);
-    setEditingGoal(false);
+    setAmountSheet(null);
     setActiveMonth_(ym);
   }
 
@@ -180,35 +178,42 @@ function BudgetApp({ initialStore, initialError }) {
     if (saveRecurring((m) => ({ fixedExpenses: [...(m.fixedExpenses || []), item] }))) setAddFixedModal(false);
   };
 
-  // add variable
-  const [addVarModal, setAddVarModal] = useState(false);
-  const [addVarForm, setAddVarForm] = useState({ category: "", actual: "", description: "" });
-  const openAddVar = () => { setAddVarForm({ category: "", actual: "", description: "" }); setAddVarModal(true); };
-  const commitAddVar = () => {
-    if (!addVarForm.category.trim()) return;
-    const auto = calcAutoEstimate({ category: addVarForm.category, estimatedManual: false }, store.months, activeMonth);
-    const item = {
+  // Expense sheet: null, or { item?, month }. The month is fixed when the sheet opens.
+  const [expenseSheet, setExpenseSheet] = useState(null);
+  const openAdd = () => setExpenseSheet({ month: activeMonth });
+  const openExpense = (item) => setExpenseSheet({ item, month: activeMonth });
+  const saveExpense = (fields, month) => {
+    const { item: old, month: from } = expenseSheet;
+    const item = old ? { ...old, ...fields } : {
       id: newId(),
-      category: addVarForm.category.trim(),
-      estimated: auto ?? 0,
-      actual: parseFloat(addVarForm.actual) || 0,
+      estimated: calcAutoEstimate({ category: fields.category, estimatedManual: false }, store.months, month) ?? 0,
       estimatedManual: false,
-      description: addVarForm.description || "",
       date: new Date().toISOString(),
+      ...fields,
     };
-    if (saveMonth((m) => ({ variableExpenses: [...m.variableExpenses, item] }))) setAddVarModal(false);
+    let undo;
+    const saved = save((s) => {
+      const list = s.months[from]?.variableExpenses || [];
+      const index = list.findIndex((i) => i.id === item.id);
+      const before = list[index];
+      undo = before
+        ? (now) => putExpense(now, before, from, month, index)
+        : (now) => updateMonth(now, month, (m) => ({ variableExpenses: withoutItem(m.variableExpenses, item.id) }));
+      return putExpense(s, item, month, from);
+    });
+    if (saved) {
+      setToast({ text: month === activeMonth ? "ההוצאה נשמרה" : `ההוצאה נשמרה ב${formatMonthLabel(month)}`, undo: () => save(undo), undoLabel: "ביטול" });
+    }
+    return saved;
   };
 
   const editFixed = (u) => saveRecurring((m) => ({ fixedExpenses: withItem(m.fixedExpenses || [], u) }));
   const deleteFixed = (item) => remove(
     (s) => updateRecurring(s, activeMonth, (m) => ({ fixedExpenses: withoutItem(m.fixedExpenses || [], item.id) }), currentMonth),
     "fixedExpenses", item.id, item.category);
-  const editVariable = (u) => saveMonth((m) => ({ variableExpenses: withItem(m.variableExpenses, u) }));
   const deleteVariable = (item) => remove(
-    (s) => updateMonth(s, activeMonth, (m) => ({ variableExpenses: withoutItem(m.variableExpenses, item.id) })),
+    (s) => updateMonth(s, expenseSheet.month, (m) => ({ variableExpenses: withoutItem(m.variableExpenses, item.id) })),
     "variableExpenses", item.id, item.description || item.category);
-  const addExpenseToVariable = (id, amount) =>
-    saveMonth((m) => ({ variableExpenses: m.variableExpenses.map((i) => (i.id === id ? { ...i, actual: num(i.actual) + amount } : i)) }));
 
   // budget categories
   const [catModal, setCatModal] = useState(false);
@@ -241,89 +246,75 @@ function BudgetApp({ initialStore, initialError }) {
   };
   const handleRestore = (next) => replaceAll(next, "restore", "הנתונים שוחזרו");
   const handleReset = () => {
-    if (window.confirm("למחוק את כל הנתונים ולהתחיל מחדש? עותק של הנתונים הנוכחיים יישאר במכשיר, ואפשר יהיה לחזור אליו ממסך ההיסטוריה.")) {
+    if (window.confirm("למחוק את כל הנתונים ולהתחיל מחדש? עותק של הנתונים הנוכחיים יישאר במכשיר, ואפשר יהיה לחזור אליו ממסך ההגדרות.")) {
       replaceAll(emptyStore(), "reset", "הנתונים אופסו");
     }
   };
 
-  const sharedProps = {
-    activeMonth, currentMonth, isCurrentMonth, isPastMonth,
-    salaryNum, totalFixed, actualTotal, remainingActual, actualPct,
-    remainingAfterExpenses, remainingAfterGoal,
-    savingGoal, savingGoalPct, savingsPct,
-    categories, variableExpenses, fixedExpenses,
-    store,
-  };
+  const totals = { salaryNum, totalFixed, actualTotal, remainingActual, savingGoal, variableExpenses };
+  const modalButtons = (onCancel, onConfirm, label, disabled) => (
+    <div className="flex gap-3 pt-1">
+      <button onClick={onCancel} className={secondaryCls}>ביטול</button>
+      <button onClick={onConfirm} disabled={disabled} className={primaryCls}>{label}</button>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-slate-50 font-sans pb-24" dir="rtl">
-      <header className="bg-white border-b border-slate-100 shadow-sm sticky top-0 z-30">
-        <div className="max-w-lg mx-auto px-5 py-3.5 flex items-center justify-between">
-          <div>
-            <h1 className="text-base font-bold text-slate-900">תזרים מזומנים</h1>
-            <p className="text-[11px] text-slate-400">{formatMonthLabel(activeMonth)}{!isCurrentMonth && " · היסטוריה"}</p>
-          </div>
-          <div className="relative">
-            <select value={activeMonth} onChange={(e) => setActiveMonth(e.target.value)} className="appearance-none bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium rounded-xl pr-2.5 pl-6 py-1.5 focus:outline-none cursor-pointer">
-              {sortedMonths.map((ym) => (<option key={ym} value={ym}>{formatMonthLabel(ym)}{ym === currentMonth ? " ●" : ""}</option>))}
-            </select>
-            <ChevronDown className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-          </div>
-        </div>
-      </header>
+    <div className="min-h-screen pb-28" dir="rtl">
+      {activeTab === "settings"
+        ? <TitleHeader title="הגדרות וגיבוי" onBack={() => setActiveTab("home")} />
+        : <MonthHeader months={sortedMonths} activeMonth={activeMonth} currentMonth={currentMonth} onChange={setActiveMonth} onSettings={() => setActiveTab("settings")} />}
 
-      <main className="max-w-lg mx-auto px-4 pt-5">
-        {activeTab === "home" && (
+      <main>
+        {activeTab === "home" ? (
           <HomeScreen
-            {...sharedProps}
-            editingSalary={editingSalary} salaryDraft={salaryDraft} setSalaryDraft={setSalaryDraft}
-            openSalaryEdit={openSalaryEdit} commitSalary={commitSalary} setEditingSalary={setEditingSalary}
-            editingGoal={editingGoal} goalDraft={goalDraft} setGoalDraft={setGoalDraft}
-            openGoalEdit={openGoalEdit} commitGoal={commitGoal} setEditingGoal={setEditingGoal}
-            setActiveTab={setActiveTab}
+            {...totals} categories={categories} actualPct={actualPct}
+            remainingAfterExpenses={remainingAfterExpenses} remainingAfterGoal={remainingAfterGoal}
+            savingGoalPct={savingGoalPct} savingsPct={savingsPct}
+            onSalary={() => setAmountSheet("salary")} onGoal={() => setAmountSheet("goal")}
+            onOpenExpense={openExpense} onAdd={openAdd} setActiveTab={setActiveTab}
           />
-        )}
-        {activeTab === "budget" && (
-          <BudgetScreen
-            activeMonth={activeMonth} isPastMonth={isPastMonth}
-            categories={categories} fixedExpenses={fixedExpenses}
-            editCat={editCat} deleteCat={deleteCat} openAddCat={openAddCat}
-            editFixed={editFixed} deleteFixed={deleteFixed} openAddFixed={openAddFixed}
-            totalFixed={totalFixed} salaryNum={salaryNum}
-          />
-        )}
-        {activeTab === "expenses" && (
-          <ExpensesScreen
-            variableExpenses={variableExpenses} editVariable={editVariable}
-            deleteVariable={deleteVariable} addExpenseToVariable={addExpenseToVariable}
-            openAddVar={openAddVar} activeMonth={activeMonth}
-          />
-        )}
-        {activeTab === "history" && (
-          <HistoryScreen
-            store={store} activeMonth={activeMonth} setActiveMonth={setActiveMonth}
-            currentMonth={currentMonth} sortedMonths={sortedMonths}
-            setNewMonthModal={setNewMonthModal} setNewMonthVal={setNewMonthVal}
-            handleReset={handleReset} handleRestore={handleRestore}
-          />
+        ) : (
+          <div className="max-w-lg mx-auto px-4 pt-4">
+            {activeTab === "budget" && (
+              <BudgetScreen
+                activeMonth={activeMonth} isPastMonth={isPastMonth}
+                categories={categories} fixedExpenses={fixedExpenses}
+                editCat={editCat} deleteCat={deleteCat} openAddCat={openAddCat}
+                editFixed={editFixed} deleteFixed={deleteFixed} openAddFixed={openAddFixed}
+                totalFixed={totalFixed} salaryNum={salaryNum}
+              />
+            )}
+            {activeTab === "expenses" && (
+              <ExpensesScreen variableExpenses={variableExpenses} actualTotal={actualTotal} onOpen={openExpense} onAdd={openAdd} />
+            )}
+            {activeTab === "insights" && (
+              <InsightsScreen
+                {...totals} store={store} activeMonth={activeMonth} setActiveMonth={setActiveMonth}
+                currentMonth={currentMonth} sortedMonths={sortedMonths}
+                onAddMonth={() => { setNewMonthVal(currentMonth); setNewMonthModal(true); }}
+              />
+            )}
+            {activeTab === "settings" && <DataPanel store={store} onRestore={handleRestore} onReset={handleReset} />}
+          </div>
         )}
       </main>
 
-      <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+      <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} onAdd={openAdd} />
 
       {saveError && (
         <div role="alert" className="fixed top-0 inset-x-0 z-[60] bg-red-600 text-white text-sm">
           <div className="max-w-lg mx-auto px-5 py-3 flex items-center gap-3">
             <span className="flex-1">{saveError}</span>
-            <button onClick={() => setSaveError("")} aria-label="סגירת ההודעה" className="p-2"><X className="w-4 h-4" /></button>
+            <button onClick={() => setSaveError("")} aria-label="סגירת ההודעה" className="w-11 h-11 flex items-center justify-center"><X className="w-4 h-4" /></button>
           </div>
         </div>
       )}
       {toast && (
-        <div role="status" className="fixed bottom-20 inset-x-0 z-40 px-4 pointer-events-none">
+        <div role="status" className="fixed bottom-24 inset-x-0 z-40 px-4 pointer-events-none">
           <div className="max-w-lg mx-auto bg-slate-800 text-white text-sm rounded-2xl shadow-lg px-4 py-2 flex items-center gap-3 pointer-events-auto">
             <span className="flex-1 truncate">{toast.text}</span>
-            {toast.undo && <button onClick={() => { if (toast.undo()) setToast(null); }} className="font-bold text-indigo-200 px-3 py-2">ביטול מחיקה</button>}
+            {toast.undo && <button onClick={() => { if (toast.undo()) setToast(null); }} className="font-bold text-indigo-200 px-3 min-h-[44px]">{toast.undoLabel}</button>}
           </div>
         </div>
       )}
@@ -331,60 +322,38 @@ function BudgetApp({ initialStore, initialError }) {
       {/* Modals */}
       {addFixedModal && (
         <Modal title="הוספת הוצאה קבועה" onClose={() => setAddFixedModal(false)}>
-          <Field label="שם הקטגוריה"><input className={inputCls} value={addFixedForm.category} onChange={(e) => setAddFixedForm({ ...addFixedForm, category: e.target.value })} onKeyDown={(e) => e.key === "Enter" && commitAddFixed()} placeholder="למשל: שכירות" autoFocus /></Field>
-          <Field label="סכום חודשי (₪)"><input className={inputCls} type="number" value={addFixedForm.amount} onChange={(e) => setAddFixedForm({ ...addFixedForm, amount: e.target.value })} onKeyDown={(e) => e.key === "Enter" && commitAddFixed()} placeholder="0" /></Field>
-          <div className="flex gap-3 pt-1">
-            <button onClick={() => setAddFixedModal(false)} className="flex-1 py-2 border border-slate-200 rounded-xl text-sm text-slate-500 hover:bg-slate-50">ביטול</button>
-            <button onClick={commitAddFixed} className="flex-1 py-2 bg-indigo-600 rounded-xl text-sm text-white font-medium hover:bg-indigo-700">הוסף</button>
-          </div>
+          <Field label="שם הקטגוריה"><input className={inputCls} value={addFixedForm.category} onChange={(e) => setAddFixedForm({ ...addFixedForm, category: e.target.value })} onKeyDown={(e) => onEnter(e, commitAddFixed)} placeholder="למשל: שכירות" autoFocus /></Field>
+          <Field label="סכום חודשי (₪)"><input className={inputCls} type="number" inputMode="decimal" value={addFixedForm.amount} onChange={(e) => setAddFixedForm({ ...addFixedForm, amount: e.target.value })} onKeyDown={(e) => onEnter(e, commitAddFixed)} placeholder="0" /></Field>
+          {modalButtons(() => setAddFixedModal(false), commitAddFixed, "הוספה", !addFixedForm.category.trim() || !addFixedForm.amount)}
         </Modal>
       )}
 
-      {addVarModal && (
-        <Modal title="הוספת הוצאה משתנה" onClose={() => setAddVarModal(false)}>
-          <Field label="שם הקטגוריה">
-            <input className={inputCls} value={addVarForm.category} onChange={(e) => setAddVarForm({ ...addVarForm, category: e.target.value })} placeholder="למשל: מסעדות" autoFocus />
-          </Field>
-          <div className="flex flex-wrap gap-1.5">
-            {SYSTEM_CATEGORIES.map((sc) => (
-              <button key={sc} onClick={() => setAddVarForm((f) => ({ ...f, category: sc }))}
-                className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${addVarForm.category === sc ? "bg-indigo-600 text-white border-indigo-600" : "bg-slate-50 text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600"}`}>
-                {sc}
-              </button>
-            ))}
-          </div>
-          <Field label="תיאור (אופציונלי)">
-            <input className={inputCls} value={addVarForm.description} onChange={(e) => setAddVarForm({ ...addVarForm, description: e.target.value })} placeholder="למשל: קניות בסופר" />
-          </Field>
-          <Field label="סכום (₪)">
-            <input className={inputCls} type="number" value={addVarForm.actual} onChange={(e) => setAddVarForm({ ...addVarForm, actual: e.target.value })} placeholder="0" />
-          </Field>
-          <div className="flex gap-3 pt-1">
-            <button onClick={() => setAddVarModal(false)} className="flex-1 py-2 border border-slate-200 rounded-xl text-sm text-slate-500 hover:bg-slate-50">ביטול</button>
-            <button onClick={commitAddVar} className="flex-1 py-2 bg-rose-600 rounded-xl text-sm text-white font-medium hover:bg-rose-700">הוסף</button>
-          </div>
-        </Modal>
+      {expenseSheet && (
+        <ExpenseSheet item={expenseSheet.item} month={expenseSheet.month} months={store.months}
+          onSave={saveExpense} onDelete={deleteVariable} onClose={() => setExpenseSheet(null)} />
+      )}
+      {amountSheet === "salary" && (
+        <AmountSheet title="משכורת חודשית" value={salary} onSave={saveSalary} onClose={() => setAmountSheet(null)}
+          hint={isPastMonth ? "השינוי יחול רק על החודש הזה" : "השינוי יחול מהחודש הזה והלאה"} />
+      )}
+      {amountSheet === "goal" && (
+        <AmountSheet title="יעד חיסכון חודשי" value={savingGoal} onSave={saveGoal} onClose={() => setAmountSheet(null)}
+          hint={`היעד נקבע לכל חודש בנפרד: ${formatMonthLabel(activeMonth)}`} />
       )}
 
       {catModal && (
         <Modal title="קטגוריית תקציב חדשה" onClose={() => setCatModal(false)}>
-          <Field label="שם הקטגוריה"><input className={inputCls} value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} onKeyDown={(e) => e.key === "Enter" && commitAddCat()} placeholder="למשל: בגדים" autoFocus /></Field>
-          <Field label="תקציב חודשי (₪)"><input className={inputCls} type="number" value={catForm.budget} onChange={(e) => setCatForm({ ...catForm, budget: e.target.value })} onKeyDown={(e) => e.key === "Enter" && commitAddCat()} placeholder="0" /></Field>
-          <div className="flex gap-3 pt-1">
-            <button onClick={() => setCatModal(false)} className="flex-1 py-2 border border-slate-200 rounded-xl text-sm text-slate-500 hover:bg-slate-50">ביטול</button>
-            <button onClick={commitAddCat} className="flex-1 py-2 bg-violet-600 rounded-xl text-sm text-white font-medium hover:bg-violet-700">הוסף</button>
-          </div>
+          <Field label="שם הקטגוריה"><input className={inputCls} value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} onKeyDown={(e) => onEnter(e, commitAddCat)} placeholder="למשל: בגדים" autoFocus /></Field>
+          <Field label="תקציב חודשי (₪)"><input className={inputCls} type="number" inputMode="decimal" value={catForm.budget} onChange={(e) => setCatForm({ ...catForm, budget: e.target.value })} onKeyDown={(e) => onEnter(e, commitAddCat)} placeholder="0" /></Field>
+          {modalButtons(() => setCatModal(false), commitAddCat, "הוספה", !catForm.name.trim() || !catForm.budget)}
         </Modal>
       )}
 
       {newMonthModal && (
         <Modal title="הוספת חודש" onClose={() => setNewMonthModal(false)}>
           <Field label="בחר חודש"><input className={inputCls} type="month" value={newMonthVal} onChange={(e) => setNewMonthVal(e.target.value)} /></Field>
-          <p className="text-xs text-slate-400">הוצאות קבועות יועתקו אוטומטית לחודש החדש.</p>
-          <div className="flex gap-3 pt-1">
-            <button onClick={() => setNewMonthModal(false)} className="flex-1 py-2 border border-slate-200 rounded-xl text-sm text-slate-500 hover:bg-slate-50">ביטול</button>
-            <button disabled={!isMonthKey(newMonthVal)} onClick={() => { if (addNewMonth(newMonthVal)) setNewMonthModal(false); }} className="disabled:opacity-40 flex-1 py-2 bg-indigo-600 rounded-xl text-sm text-white font-medium hover:bg-indigo-700">צור חודש</button>
-          </div>
+          <p className="text-sm text-slate-600">הוצאות קבועות יועתקו אוטומטית לחודש החדש.</p>
+          {modalButtons(() => setNewMonthModal(false), () => { if (addNewMonth(newMonthVal)) setNewMonthModal(false); }, "צור חודש", !isMonthKey(newMonthVal))}
         </Modal>
       )}
     </div>

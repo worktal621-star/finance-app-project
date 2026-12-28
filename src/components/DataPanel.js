@@ -29,9 +29,9 @@ export const RestorePreview = ({ store, takenAt, onConfirm, onClose }) => {
         <li>חודשים: {months.length}{months.length > 0 && ` (${formatMonthLabel(months[0])} עד ${formatMonthLabel(months[months.length - 1])})`}</li>
         <li>הוצאות משתנות: {items.length}, בסך ₪{items.reduce((s, i) => s + num(i.actual), 0).toLocaleString()}</li>
       </ul>
-      <p className="text-sm text-slate-500">הנתונים האלה יחליפו את כל מה ששמור עכשיו. עותק של הנתונים הנוכחיים יישמר במכשיר.</p>
+      <p className="text-sm text-slate-600">הנתונים האלה יחליפו את כל מה ששמור עכשיו. עותק של הנתונים הנוכחיים יישמר במכשיר.</p>
       <div className="flex gap-3 pt-1">
-        <button onClick={onClose} className="flex-1 py-2.5 border border-slate-200 rounded-xl text-sm text-slate-500">ביטול</button>
+        <button onClick={onClose} className="flex-1 py-2.5 border border-slate-200 rounded-xl text-sm text-slate-600">ביטול</button>
         <button onClick={onConfirm} className="flex-1 py-2.5 bg-indigo-600 rounded-xl text-sm text-white font-medium">שחזר</button>
       </div>
     </Modal>
@@ -77,7 +77,7 @@ const MigrationReport = ({ report }) => {
       </button>
       {open && (
         <table className="w-full text-xs text-slate-600 border-t border-emerald-100">
-          <thead><tr className="text-slate-400">{["חודש", "הוצאות", "יתרה לפני", "יתרה אחרי"].map((h) => <th key={h} className="px-2 py-2 font-medium text-right">{h}</th>)}</tr></thead>
+          <thead><tr className="text-slate-600">{["חודש", "הוצאות", "יתרה לפני", "יתרה אחרי"].map((h) => <th key={h} className="px-2 py-2 font-medium text-right">{h}</th>)}</tr></thead>
           <tbody>
             {report.months.map((m) => (
               <tr key={m.month} className="border-t border-emerald-100/60">
@@ -94,7 +94,7 @@ const MigrationReport = ({ report }) => {
   );
 };
 
-const button = "w-full flex items-center justify-center gap-2 bg-white border border-slate-200 py-3 rounded-2xl text-slate-600 hover:border-indigo-300 hover:text-indigo-600 transition-colors text-sm font-medium";
+const button = "w-full flex items-center justify-center gap-2 bg-white border border-slate-200 py-3 rounded-2xl text-slate-600 hover:border-indigo-300 hover:text-indigo-700 transition-colors text-sm font-medium";
 
 export const DataPanel = ({ store, onRestore, onReset }) => {
   const [showCopy, setShowCopy] = useState(false);
@@ -119,7 +119,7 @@ export const DataPanel = ({ store, onRestore, onReset }) => {
         <Download className="w-4 h-4" /> ייצוא כל הנתונים ל-CSV
       </button>
       {report && <MigrationReport report={report} />}
-      <button onClick={onReset} className="w-full py-3 bg-white border border-slate-200 rounded-2xl text-slate-400 text-xs hover:border-red-300 hover:text-red-400 transition-all">איפוס כל הנתונים</button>
+      <button onClick={onReset} className="w-full py-3 bg-white border border-slate-200 rounded-2xl text-red-700 text-sm">איפוס כל הנתונים</button>
     </div>
   );
 };

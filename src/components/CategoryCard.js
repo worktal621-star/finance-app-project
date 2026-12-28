@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Pencil, Trash2, Check, X } from "lucide-react";
 import { num } from "../lib/finance";
-import { inputCls } from "./ui";
+import { Money, inputCls } from "./ui";
 
 export const CategoryCard = ({ cat, onEdit, onDelete }) => {
   const [editingSpent, setEditingSpent] = useState(false);
@@ -21,27 +21,27 @@ export const CategoryCard = ({ cat, onEdit, onDelete }) => {
   };
 
   return (
-    <div className="bg-white rounded-xl border border-slate-100 shadow-sm overflow-hidden hover:shadow-md transition-shadow">
+    <div className="bg-white rounded-xl border border-slate-200/70 overflow-hidden hover:shadow-md transition-shadow">
       <div className="px-4 pt-4 pb-3">
         <div className="flex items-start justify-between gap-2 mb-3">
           <div className="flex-1 min-w-0">
             {editingName ? (
               <div className="space-y-2">
-                <input className={inputCls} value={nameDraft.name} onChange={(e) => setNameDraft({ ...nameDraft, name: e.target.value })} placeholder="שם קטגוריה" autoFocus />
-                <input className={inputCls} type="number" value={nameDraft.budget} onChange={(e) => setNameDraft({ ...nameDraft, budget: e.target.value })} placeholder="תקציב (₪)" />
+                <input className={inputCls} value={nameDraft.name} onChange={(e) => setNameDraft({ ...nameDraft, name: e.target.value })} aria-label="שם הקטגוריה" placeholder="שם קטגוריה" autoFocus />
+                <input className={inputCls} type="number" inputMode="decimal" value={nameDraft.budget} onChange={(e) => setNameDraft({ ...nameDraft, budget: e.target.value })} aria-label="תקציב חודשי בשקלים" placeholder="תקציב (₪)" />
                 <div className="flex gap-2">
-                  <button onClick={commitName} className="flex-1 py-1.5 bg-indigo-600 text-white text-xs rounded-lg">שמור</button>
-                  <button onClick={() => setEditingName(false)} className="flex-1 py-1.5 border border-slate-200 text-slate-500 text-xs rounded-lg">ביטול</button>
+                  <button onClick={commitName} className="flex-1 min-h-[44px] bg-indigo-600 text-white text-sm rounded-lg">שמור</button>
+                  <button onClick={() => setEditingName(false)} className="flex-1 min-h-[44px] border border-slate-300 text-slate-700 text-sm rounded-lg">ביטול</button>
                 </div>
               </div>
             ) : (
-              <><p className="font-bold text-slate-800 text-sm truncate">{cat.name}</p><p className="text-xs text-slate-400 mt-0.5">תקציב: ₪{num(cat.budget).toLocaleString()}</p></>
+              <><p className="font-bold text-slate-800 text-sm truncate">{cat.name}</p><p className="text-xs text-slate-600 mt-0.5">תקציב: <Money value={num(cat.budget)} /></p></>
             )}
           </div>
           {!editingName && (
             <div className="flex gap-1 flex-shrink-0">
-              <button onClick={() => { setNameDraft({ name: cat.name, budget: String(cat.budget) }); setEditingName(true); }} className="p-1 text-slate-300 hover:text-indigo-500"><Pencil className="w-3.5 h-3.5" /></button>
-              <button onClick={onDelete} aria-label={`מחיקת ${cat.name}`} className="p-1 text-slate-300 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>
+              <button onClick={() => { setNameDraft({ name: cat.name, budget: String(cat.budget) }); setEditingName(true); }} aria-label={`עריכת ${cat.name}`} className="w-11 h-11 flex items-center justify-center text-slate-500 hover:text-indigo-500"><Pencil className="w-4 h-4" /></button>
+              <button onClick={onDelete} aria-label={`מחיקת ${cat.name}`} className="w-11 h-11 flex items-center justify-center text-slate-500 hover:text-red-600"><Trash2 className="w-4 h-4" /></button>
             </div>
           )}
         </div>
@@ -50,23 +50,23 @@ export const CategoryCard = ({ cat, onEdit, onDelete }) => {
             <div className="mb-2"><div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${Math.min(100, pct)}%` }} /></div></div>
             <div className="flex items-center justify-between gap-2">
               <div className="text-right">
-                <p className="text-[10px] text-slate-400 mb-0.5">בפועל</p>
+                <p className="text-xs text-slate-600 mb-0.5">בפועל</p>
                 {editingSpent ? (
                   <div className="flex items-center gap-1">
-                    <input className="w-20 border border-indigo-200 rounded-lg px-2 py-1 text-sm text-left font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300" type="number" value={spentDraft} onChange={(e) => setSpentDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commitSpent()} autoFocus />
-                    <button onClick={commitSpent} className="p-1 text-emerald-600"><Check className="w-3.5 h-3.5" /></button>
-                    <button onClick={() => setEditingSpent(false)} className="p-1 text-slate-400"><X className="w-3.5 h-3.5" /></button>
+                    <input className="w-20 min-h-[44px] border border-slate-300 rounded-lg px-2 text-base text-left font-bold text-slate-900" type="number" inputMode="decimal" aria-label={`בפועל, ${cat.name}`} value={spentDraft} onChange={(e) => setSpentDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commitSpent()} autoFocus />
+                    <button aria-label="שמירה" onClick={commitSpent} className="w-11 h-11 flex items-center justify-center text-emerald-700"><Check className="w-4 h-4" /></button>
+                    <button aria-label="ביטול" onClick={() => setEditingSpent(false)} className="w-11 h-11 flex items-center justify-center text-slate-600"><X className="w-4 h-4" /></button>
                   </div>
                 ) : (
-                  <button onClick={() => { setSpentDraft(String(cat.spent)); setEditingSpent(true); }} className="text-sm font-bold text-slate-700 hover:text-indigo-600">
-                    ₪{num(cat.spent).toLocaleString()} <span className="text-indigo-300 text-xs">✏️</span>
+                  <button onClick={() => { setSpentDraft(String(cat.spent)); setEditingSpent(true); }} aria-label={`עדכון ההוצאה בפועל של ${cat.name}`} className="min-h-[44px] text-sm font-bold text-slate-700 hover:text-indigo-700">
+                    <Money value={num(cat.spent)} /> <Pencil aria-hidden="true" className="inline w-3.5 h-3.5 text-indigo-700" />
                   </button>
                 )}
               </div>
               <span className={`text-xs font-semibold px-2 py-1 rounded-full border ${badgeCls}`}>{pct.toFixed(0)}%</span>
               <div className="text-left">
-                <p className="text-[10px] text-slate-400 mb-0.5">יתרה</p>
-                <p className={`text-sm font-bold ${remaining < 0 ? "text-red-500" : "text-emerald-600"}`}>{remaining < 0 ? "-" : ""}₪{Math.abs(remaining).toLocaleString()}</p>
+                <p className="text-xs text-slate-600 mb-0.5">יתרה</p>
+                <p className={`text-sm font-bold ${remaining < 0 ? "text-red-600" : "text-emerald-700"}`}><Money value={remaining} /></p>
               </div>
             </div>
           </>

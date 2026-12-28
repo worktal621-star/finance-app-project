@@ -167,3 +167,15 @@ export function undoRemoval(before, after, field, id) {
     return next;
   };
 }
+
+// Saves an expense into `month`. When it was in another month before, it moves; when it
+// stays, it keeps its place. `index` puts it back where it was (used by undo).
+export function putExpense(store, item, month, from = month, index = Infinity) {
+  let next = store;
+  if (from !== month) next = updateMonth(next, from, (m) => ({ variableExpenses: withoutItem(m.variableExpenses, item.id) }));
+  return updateMonth(next, month, (m) => ({
+    variableExpenses: m.variableExpenses.some((i) => i.id === item.id)
+      ? withItem(m.variableExpenses, item)
+      : restoreItem(m.variableExpenses, item, Math.min(index, m.variableExpenses.length)),
+  }));
+}
