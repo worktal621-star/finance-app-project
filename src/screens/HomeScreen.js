@@ -65,7 +65,7 @@ const Bar = ({ pct, color }) => (
   <div aria-hidden="true" className="h-2 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full ${color}`} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} /></div>
 );
 
-export const HomeScreen = ({ salaryNum, totalFixed, actualTotal, remainingActual, actualPct, remainingAfterGoal, savingGoal, savingGoalPct, savingsPct, limits, forecast, variableExpenses, onSalary, onGoal, onOpenExpense, onAdd, setActiveTab }) => {
+export const HomeScreen = ({ opening, onOpening, onSkipOpening, salaryNum, totalFixed, actualTotal, remainingActual, actualPct, remainingAfterGoal, savingGoal, savingGoalPct, savingsPct, limits, forecast, variableExpenses, onSalary, onGoal, onOpenExpense, onAdd, setActiveTab }) => {
   const goal = num(savingGoal);
   const over = limits.filter((l) => l.used > l.budget);
   const closest = [...limits].sort((a, b) => b.pct - a.pct).slice(0, 3);
@@ -80,6 +80,17 @@ export const HomeScreen = ({ salaryNum, totalFixed, actualTotal, remainingActual
       <Hero income={salaryNum} fixed={totalFixed} variable={actualTotal} goal={goal} balance={remainingActual} available={remainingAfterGoal}
         usedPct={actualPct} onSalary={onSalary} onGoal={onGoal} setActiveTab={setActiveTab} />
       <Page>
+        {opening && (
+          <Card title={`${opening} התחיל`}>
+            <div className="px-4 pb-4 -mt-1">
+              <p className="text-slate-700">איך נסגר החודש הקודם, מה נכנס החודש וכמה לחסוך.</p>
+              <div className="flex gap-2 mt-3">
+                <button onClick={onOpening} className="flex-1 min-h-[48px] rounded-xl bg-indigo-600 text-white font-bold">פתיחת החודש</button>
+                <button onClick={onSkipOpening} className="min-h-[48px] px-4 rounded-xl text-slate-600 font-medium">דילוג</button>
+              </div>
+            </div>
+          </Card>
+        )}
         {alerts.length > 0 && (
           <ul aria-label="התראות" className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 space-y-1.5 text-sm text-amber-900">
             {alerts.map((a) => <li key={a} className="flex items-center gap-2"><AlertTriangle aria-hidden="true" className="w-4 h-4 flex-shrink-0" />{a}</li>)}

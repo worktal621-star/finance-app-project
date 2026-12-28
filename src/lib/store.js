@@ -50,6 +50,7 @@ export function newMonth(store, ym) {
   return {
     variableExpenses: [], savingGoal: "", categories: limits.map((c) => ({ ...c, spent: 0 })),
     salary: store.salary ?? "", fixedExpenses: clone(store.fixedExpenses || []),
+    opened: false, // see opening.js
   };
 }
 

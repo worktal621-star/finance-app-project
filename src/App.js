@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { X } from "lucide-react";
 import { limitStatus } from "./lib/budget";
 import { forecastBalance, progress as cycleProgress } from "./lib/cycle";
+import { markOpened, needsOpening, openMonth } from "./lib/opening";
 import { calcAutoEstimate, currentBillingMonth, formatMonthLabel, num } from "./lib/finance";
 import {
   emptyStore, ensureMonth, isMonthKey, newMonth, putExpense, undoRemoval,
@@ -14,6 +15,7 @@ import { FixedSheet, LimitSheet } from "./components/BudgetSheets";
 import { DataPanel, errorText } from "./components/DataPanel";
 import { ExpenseSheet } from "./components/ExpenseSheet";
 import { MonthHeader, TitleHeader } from "./components/MonthHeader";
+import { OpeningSheet } from "./components/OpeningSheet";
 import { ErrorBoundary, RecoveryScreen } from "./components/Recovery";
 import { Field, Modal, inputCls, primaryCls, secondaryCls } from "./components/ui";
 import { BudgetScreen } from "./screens/BudgetScreen";
@@ -200,6 +202,14 @@ function BudgetApp({ initialStore, initialError }) {
     return saved;
   };
 
+  // Opening the current month: null, or the month it was opened for.
+  const [openingMonth, setOpeningMonth] = useState(null);
+  const saveOpening = (figures) => {
+    const saved = save((s) => openMonth(s, openingMonth, figures, currentMonth));
+    if (saved) { setActiveMonth(openingMonth); setActiveTab("home"); setToast({ text: `${formatMonthLabel(openingMonth)} מוכן` }); }
+    return saved;
+  };
+
   // Fixed expense sheet: null, or { item? }
   const [fixedSheet, setFixedSheet] = useState(null);
   const saveFixed = (fields) => {
@@ -274,6 +284,8 @@ function BudgetApp({ initialStore, initialError }) {
       <main>
         {activeTab === "home" && (
           <HomeScreen
+            opening={activeMonth === currentMonth && needsOpening(store, currentMonth) ? formatMonthLabel(currentMonth) : ""}
+            onOpening={() => setOpeningMonth(currentMonth)} onSkipOpening={() => save((s) => markOpened(s, currentMonth))}
             {...totals} limits={limits} forecast={forecast} actualPct={actualPct} remainingAfterGoal={remainingAfterGoal}
             savingGoalPct={savingGoalPct} savingsPct={savingsPct}
             onSalary={() => setAmountSheet("salary")} onGoal={() => setAmountSheet("goal")}
@@ -297,7 +309,13 @@ function BudgetApp({ initialStore, initialError }) {
             onShowExpenses={showExpenses} onAddMonth={() => { setNewMonthVal(currentMonth); setNewMonthModal(true); }}
           />
         )}
-        {activeTab === "settings" && <div className="max-w-lg mx-auto px-4 pt-4"><DataPanel store={store} onRestore={handleRestore} onReset={handleReset} /></div>}
+        {activeTab === "settings" && <div className="max-w-lg mx-auto px-4 pt-4">
+          <button onClick={() => setOpeningMonth(currentMonth)} className="w-full bg-white rounded-2xl border border-slate-200/70 px-4 py-3 mb-4 text-right">
+            <span className="block font-bold text-slate-900">פתיחת {formatMonthLabel(currentMonth)}</span>
+            <span className="block text-sm text-slate-600 mt-0.5">סיכום החודש הקודם, משכורת, קבועות ויעד חיסכון</span>
+          </button>
+          <DataPanel store={store} onRestore={handleRestore} onReset={handleReset} />
+        </div>}
       </main>
 
       <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} onAdd={openAdd} />
@@ -320,6 +338,9 @@ function BudgetApp({ initialStore, initialError }) {
       )}
 
       {/* Modals */}
+      {openingMonth && store.months[openingMonth] && (
+        <OpeningSheet months={store.months} month={openingMonth} onSave={saveOpening} onClose={() => setOpeningMonth(null)} />
+      )}
       {expenseSheet && (
         <ExpenseSheet item={expenseSheet.item} month={expenseSheet.month} months={store.months}
           onSave={saveExpense} onDelete={deleteVariable} onClose={() => setExpenseSheet(null)} />
