@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   PieChart as PieChartIcon,
   Banknote,
@@ -10,7 +10,6 @@ import {
   Plus,
   Check,
   X,
-  Download,
   ChevronDown,
   Calendar,
   History,
@@ -32,12 +31,18 @@ import {
   currentBillingMonth,
   formatMonthLabel,
   num,
-  resolveSystemCategory,
 } from "./lib/finance";
+import {
+  emptyStore, ensureMonth, isMonthKey, monthTotals, newMonth, undoRemoval,
+  updateMonth, updateRecurring, withItem, withoutItem,
+} from "./lib/store";
+import { KEYS, loadStore, readMain, replaceStore, saveChange } from "./lib/storage";
+import { DataPanel, errorText } from "./components/DataPanel";
+import { ErrorBoundary, RecoveryScreen } from "./components/Recovery";
+import { Field, Modal, inputCls } from "./components/ui";
 
 // ─── constants ────────────────────────────────────────────────────────────────
 
-const STORAGE_KEY = "budget-app-v2";
 const CATEGORY_COLORS = {
   מזון: "#fbbf24",
   דלק: "#60a5fa",
@@ -48,96 +53,8 @@ const CATEGORY_COLORS = {
   אחר: "#94a3b8",
 };
 
-// ─── migration ────────────────────────────────────────────────────────────────
-
-function migrateVariableExpense(item) {
-  if (item.estimated !== undefined) {
-    return {
-      estimatedManual: false,
-      description: item.description || "",
-      date: item.date || new Date().toISOString(),
-      ...item,
-    };
-  }
-  return {
-    id: item.id,
-    category: item.category,
-    estimated: num(item.amount ?? 0),
-    actual: num(item.actual ?? 0),
-    estimatedManual: false,
-    description: "",
-    date: new Date().toISOString(),
-  };
-}
-
-// ─── storage ──────────────────────────────────────────────────────────────────
-
-function emptyMonth() {
-  return { variableExpenses: [], savingGoal: "", categories: [] };
-}
-
-function loadStorage() {
-  try { const raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
-}
-
-function initStorage() {
-  const saved = loadStorage();
-  const current = currentBillingMonth();
-  if (saved) {
-    if (!saved.months[current]) saved.months[current] = emptyMonth();
-    Object.keys(saved.months).forEach((ym) => {
-      if (!saved.months[ym].categories) saved.months[ym].categories = [];
-      if (!saved.months[ym].variableExpenses) saved.months[ym].variableExpenses = [];
-      saved.months[ym].variableExpenses = saved.months[ym].variableExpenses.map(migrateVariableExpense);
-    });
-    return saved;
-  }
-  return { salary: "", fixedExpenses: [], months: { [current]: emptyMonth() } };
-}
-
-// ─── CSV export ───────────────────────────────────────────────────────────────
-
-function exportCSV(salary, fixedExpenses, months) {
-  const rows = [["חודש", "קטגוריה", "קטגוריית מערכת", "בפועל", "סוג"]];
-  Object.keys(months).sort().forEach((ym) => {
-    const label = formatMonthLabel(ym);
-    fixedExpenses.forEach((e) => rows.push([label, e.category, "", num(e.amount), "קבוע"]));
-    (months[ym].variableExpenses || []).forEach((e) => {
-      rows.push([label, e.category, resolveSystemCategory(e.category), num(e.actual), "משתנה"]);
-    });
-    (months[ym].categories || []).forEach((c) => rows.push([label, c.name, "", num(c.spent), "קטגוריה (מעקב בלבד)"]));
-  });
-  const BOM = "\uFEFF";
-  const csv = BOM + rows.map((r) => r.map((c) => `"${c}"`).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = `budget-export-${currentBillingMonth()}.csv`; a.click();
-  URL.revokeObjectURL(url);
-}
-
 // ─── shared UI primitives ─────────────────────────────────────────────────────
 
-const Modal = ({ title, onClose, children }) => (
-  <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-    <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm border border-slate-100">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-        <h3 className="font-bold text-slate-800">{title}</h3>
-        <button onClick={onClose} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
-      </div>
-      <div className="px-6 py-5 space-y-4">{children}</div>
-    </div>
-  </div>
-);
-
-const Field = ({ label, children }) => (
-  <div>
-    <label className="block text-xs font-medium text-slate-500 mb-1">{label}</label>
-    {children}
-  </div>
-);
-
-const inputCls = "w-full border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300";
 const cellInputCls = "w-20 border border-indigo-200 rounded-lg px-2 py-1 text-sm text-left text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300";
 
 // ── Fixed expense row ──
@@ -146,8 +63,7 @@ const FixedExpenseRow = ({ item, onEdit, onDelete }) => {
   const [form, setForm] = useState({ category: item.category, amount: String(item.amount) });
   const commit = () => {
     if (!form.category.trim() || !form.amount) return;
-    onEdit({ ...item, category: form.category.trim(), amount: parseFloat(form.amount) || 0 });
-    setEditing(false);
+    if (onEdit({ id: item.id, category: form.category.trim(), amount: parseFloat(form.amount) || 0 })) setEditing(false);
   };
   if (editing) return (
     <tr className="bg-indigo-50/40">
@@ -160,7 +76,7 @@ const FixedExpenseRow = ({ item, onEdit, onDelete }) => {
     <tr className="hover:bg-slate-50/50 transition-colors group">
       <td className="px-4 py-3.5"><p className="font-semibold text-slate-700 text-sm">{item.category}</p></td>
       <td className="px-4 py-3.5 text-left font-bold text-slate-900 text-sm">₪{num(item.amount).toLocaleString()}</td>
-      <td className="px-3 py-3.5"><div className="flex gap-1 justify-end opacity-0 group-hover:opacity-100 transition-opacity"><button onClick={() => setEditing(true)} className="p-1 text-slate-400 hover:text-indigo-500"><Pencil className="w-3.5 h-3.5" /></button><button onClick={onDelete} className="p-1 text-slate-400 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button></div></td>
+      <td className="px-1 py-1.5"><div className="flex justify-end"><button onClick={() => { setForm({ category: item.category, amount: String(item.amount) }); setEditing(true); }} aria-label={`עריכת ${item.category}`} className="p-3 text-slate-400 hover:text-indigo-500"><Pencil className="w-4 h-4" /></button><button onClick={onDelete} aria-label={`מחיקת ${item.category}`} className="p-3 text-slate-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button></div></td>
     </tr>
   );
 };
@@ -175,8 +91,8 @@ const VariableExpenseRow = ({ item, onEdit, onDelete, onAddExpense }) => {
   const startEdit = (field, currentVal) => { setDraft(String(currentVal)); setEditField(field); };
 
   const commit = () => {
-    if (editField === "category") { if (!draft.trim()) { setEditField(null); return; } onEdit({ ...item, category: draft.trim() }); }
-    else if (editField === "actual") onEdit({ ...item, actual: parseFloat(draft) || 0 });
+    if (editField === "category") { if (draft.trim() && !onEdit({ id: item.id, category: draft.trim() })) return; }
+    else if (editField === "actual" && !onEdit({ id: item.id, actual: parseFloat(draft) || 0 })) return;
     setEditField(null);
   };
 
@@ -184,7 +100,7 @@ const VariableExpenseRow = ({ item, onEdit, onDelete, onAddExpense }) => {
 
   const commitExpense = () => {
     const n = parseFloat(expenseDraft);
-    if (!isNaN(n) && n !== 0) onAddExpense(item.id, n);
+    if (!isNaN(n) && n !== 0 && !onAddExpense(item.id, n)) return;
     setExpenseDraft(""); setAddingExpense(false);
   };
 
@@ -195,13 +111,13 @@ const VariableExpenseRow = ({ item, onEdit, onDelete, onAddExpense }) => {
     <>
       <tr className="hover:bg-slate-50/50 transition-colors group">
         {/* קטגוריה + תיאור + תאריך */}
-        <td className="px-4 py-3">
-          <div className="flex items-center gap-3">
+        <td className="pr-4 pl-1 py-3">
+          <div className="flex items-center gap-2 min-[400px]:gap-3">
             <div
               className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 text-white text-sm font-bold"
               style={{ backgroundColor: color }}
             >
-              {item.category.charAt(0)}
+              {String(item.category || "?").charAt(0)}
             </div>
             <div className="min-w-0">
               {editField === "category" ? (
@@ -211,11 +127,11 @@ const VariableExpenseRow = ({ item, onEdit, onDelete, onAddExpense }) => {
                   <button onClick={() => setEditField(null)} className="p-1 text-slate-400"><X className="w-3.5 h-3.5" /></button>
                 </div>
               ) : (
-                <button onClick={() => startEdit("category", item.category)} className="font-semibold text-slate-800 text-sm hover:text-indigo-600 text-right block truncate max-w-[150px]">
+                <button onClick={() => startEdit("category", item.category)} className="font-semibold text-slate-800 text-sm hover:text-indigo-600 text-right block truncate max-w-[90px] min-[400px]:max-w-[150px]">
                   {item.description || item.category}
                 </button>
               )}
-              <p className="text-[10px] text-slate-400 mt-0.5 flex gap-1.5">
+              <p className="text-[10px] text-slate-400 mt-0.5 flex flex-wrap gap-x-1.5">
                 <span>{item.category}</span>
                 {dateStr && <><span>·</span><span>{dateStr}</span></>}
               </p>
@@ -224,7 +140,7 @@ const VariableExpenseRow = ({ item, onEdit, onDelete, onAddExpense }) => {
         </td>
 
         {/* בפועל */}
-        <td className="px-3 py-3 text-left">
+        <td className="px-1 min-[400px]:px-3 py-3 text-left">
           <div className="flex items-center gap-1.5">
             {editField === "actual" ? (
               <div className="flex items-center gap-1">
@@ -248,9 +164,9 @@ const VariableExpenseRow = ({ item, onEdit, onDelete, onAddExpense }) => {
         </td>
 
         {/* מחיקה */}
-        <td className="px-3 py-3">
-          <div className="flex gap-1 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
-            <button onClick={onDelete} className="p-1 text-slate-400 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>
+        <td className="px-1 py-1.5">
+          <div className="flex justify-end">
+            <button onClick={onDelete} aria-label={`מחיקת ${item.description || item.category}`} className="p-3 text-slate-400 hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
           </div>
         </td>
       </tr>
@@ -289,11 +205,10 @@ const CategoryCard = ({ cat, onEdit, onDelete }) => {
   const barColor = pct > 100 ? "bg-red-400" : pct > 80 ? "bg-amber-400" : "bg-emerald-500";
   const badgeCls = pct > 100 ? "bg-red-50 text-red-600 border-red-100" : pct > 80 ? "bg-amber-50 text-amber-700 border-amber-100" : "bg-emerald-50 text-emerald-700 border-emerald-100";
 
-  const commitSpent = () => { onEdit({ ...cat, spent: parseFloat(spentDraft) || 0 }); setEditingSpent(false); };
+  const commitSpent = () => { if (onEdit({ id: cat.id, spent: parseFloat(spentDraft) || 0 })) setEditingSpent(false); };
   const commitName = () => {
     if (!nameDraft.name.trim()) return;
-    onEdit({ ...cat, name: nameDraft.name.trim(), budget: parseFloat(nameDraft.budget) || 0 });
-    setEditingName(false);
+    if (onEdit({ id: cat.id, name: nameDraft.name.trim(), budget: parseFloat(nameDraft.budget) || 0 })) setEditingName(false);
   };
 
   return (
@@ -317,7 +232,7 @@ const CategoryCard = ({ cat, onEdit, onDelete }) => {
           {!editingName && (
             <div className="flex gap-1 flex-shrink-0">
               <button onClick={() => { setNameDraft({ name: cat.name, budget: String(cat.budget) }); setEditingName(true); }} className="p-1 text-slate-300 hover:text-indigo-500"><Pencil className="w-3.5 h-3.5" /></button>
-              <button onClick={onDelete} className="p-1 text-slate-300 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>
+              <button onClick={onDelete} aria-label={`מחיקת ${cat.name}`} className="p-1 text-slate-300 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>
             </div>
           )}
         </div>
@@ -550,7 +465,7 @@ const AIInsights = ({ salaryNum, totalFixed, actualTotal, remainingActual, savin
 // ─── screen components ────────────────────────────────────────────────────────
 
 // ── HomeScreen ──
-const HomeScreen = ({ salaryNum, totalFixed, actualTotal, remainingActual, actualPct, remainingAfterExpenses, remainingAfterGoal, savingGoal, savingGoalPct, savingsPct, categories, variableExpenses, fixedExpenses, isCurrentMonth, activeMonth, currentMonth, editingSalary, salaryDraft, setSalaryDraft, openSalaryEdit, commitSalary, setEditingSalary, editingGoal, goalDraft, setGoalDraft, openGoalEdit, commitGoal, setEditingGoal, setActiveTab, store }) => {
+const HomeScreen = ({ isPastMonth, salaryNum, totalFixed, actualTotal, remainingActual, actualPct, remainingAfterExpenses, remainingAfterGoal, savingGoal, savingGoalPct, savingsPct, categories, variableExpenses, fixedExpenses, isCurrentMonth, activeMonth, currentMonth, editingSalary, salaryDraft, setSalaryDraft, openSalaryEdit, commitSalary, setEditingSalary, editingGoal, goalDraft, setGoalDraft, openGoalEdit, commitGoal, setEditingGoal, setActiveTab, store }) => {
   const remainColor = (v) => v < 0 ? "text-red-500" : v === 0 ? "text-slate-500" : "text-emerald-600";
   const overBudgetCats = categories.filter((c) => c.spent > c.budget);
 
@@ -576,6 +491,7 @@ const HomeScreen = ({ salaryNum, totalFixed, actualTotal, remainingActual, actua
             </button>
           )}
         </div>
+        {editingSalary && <p className="text-xs text-indigo-200 mb-1">{isPastMonth ? "השינוי יחול רק על החודש הזה" : "השינוי יחול מהחודש הזה והלאה"}</p>}
         <p className="text-indigo-100 text-sm mb-1">יתרה בפועל החודש</p>
         <h1 className={`text-5xl font-bold mb-4 ${remainingActual < 0 ? "text-red-300" : "text-white"}`}>₪{remainingActual.toLocaleString()}</h1>
         <div className="space-y-1">
@@ -679,7 +595,7 @@ const HomeScreen = ({ salaryNum, totalFixed, actualTotal, remainingActual, actua
 };
 
 // ── BudgetScreen ──
-const BudgetScreen = ({ categories, fixedExpenses, editCat, deleteCat, openAddCat, editFixed, deleteFixed, openAddFixed, totalFixed, salaryNum }) => {
+const BudgetScreen = ({ activeMonth, isPastMonth, categories, fixedExpenses, editCat, deleteCat, openAddCat, editFixed, deleteFixed, openAddFixed, totalFixed, salaryNum }) => {
   const totalBudget = categories.reduce((s, c) => s + num(c.budget), 0);
   const totalSpent  = categories.reduce((s, c) => s + num(c.spent), 0);
 
@@ -707,12 +623,13 @@ const BudgetScreen = ({ categories, fixedExpenses, editCat, deleteCat, openAddCa
           <h3 className="font-bold text-slate-800 flex items-center gap-2"><Banknote className="w-4 h-4 text-slate-400" /> הוצאות קבועות</h3>
           <button onClick={openAddFixed} className="flex items-center gap-1 text-xs font-medium text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition-colors"><Plus className="w-3.5 h-3.5" /> הוסף</button>
         </div>
+        <p className="px-5 py-2 text-xs text-slate-400 border-b border-slate-100">{isPastMonth ? "שינויים כאן יחולו רק על החודש הזה" : "שינויים כאן יחולו מהחודש הזה והלאה"}</p>
         <div className="overflow-x-auto">
           <table className="w-full text-right">
             <tbody className="divide-y divide-slate-100">
               {fixedExpenses.length === 0 ? (
                 <tr><td colSpan={3} className="px-5 py-8 text-center text-slate-400 text-sm">אין הוצאות קבועות — לחץ + להוספה</td></tr>
-              ) : fixedExpenses.map((item) => <FixedExpenseRow key={item.id} item={item} onEdit={editFixed} onDelete={() => deleteFixed(item.id)} />)}
+              ) : fixedExpenses.map((item) => <FixedExpenseRow key={`${activeMonth}-${item.id}`} item={item} onEdit={editFixed} onDelete={() => deleteFixed(item)} />)}
             </tbody>
           </table>
         </div>
@@ -736,7 +653,7 @@ const BudgetScreen = ({ categories, fixedExpenses, editCat, deleteCat, openAddCa
               <span>נותר: <span className={`font-semibold ${totalBudget - totalSpent < 0 ? "text-red-500" : "text-emerald-600"}`}>₪{(totalBudget - totalSpent).toLocaleString()}</span></span>
             </div>
             <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {categories.map((cat) => <CategoryCard key={cat.id} cat={cat} onEdit={editCat} onDelete={() => deleteCat(cat.id)} />)}
+              {categories.map((cat) => <CategoryCard key={`${activeMonth}-${cat.id}`} cat={cat} onEdit={editCat} onDelete={() => deleteCat(cat)} />)}
             </div>
           </>
         )}
@@ -852,10 +769,10 @@ const ExpensesScreen = ({ variableExpenses, editVariable, deleteVariable, addExp
                 <tr><td colSpan={3} className="px-5 py-8 text-center text-slate-400 text-sm">אין הוצאות משתנות — לחץ + להוספה</td></tr>
               ) : variableExpenses.map((item) => (
                 <VariableExpenseRow
-                  key={item.id}
+                  key={`${activeMonth}-${item.id}`}
                   item={item}
                   onEdit={editVariable}
-                  onDelete={() => deleteVariable(item.id)}
+                  onDelete={() => deleteVariable(item)}
                   onAddExpense={addExpenseToVariable}
                 />
               ))}
@@ -874,7 +791,7 @@ const ExpensesScreen = ({ variableExpenses, editVariable, deleteVariable, addExp
 };
 
 // ── HistoryScreen ──
-const HistoryScreen = ({ store, activeMonth, setActiveMonth, currentMonth, sortedMonths, addNewMonth, totalFixed, salaryNum, newMonthModal, setNewMonthModal, newMonthVal, setNewMonthVal, handleReset, exportCSV, salary, fixedExpenses }) => {
+const HistoryScreen = ({ store, activeMonth, setActiveMonth, currentMonth, sortedMonths, setNewMonthModal, setNewMonthVal, handleReset, handleRestore }) => {
   return (
     <div className="space-y-5">
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm px-5 py-4">
@@ -905,9 +822,7 @@ const HistoryScreen = ({ store, activeMonth, setActiveMonth, currentMonth, sorte
           {sortedMonths.length === 0 ? (
             <p className="text-center text-slate-400 text-sm py-8">אין חודשים קודמים</p>
           ) : sortedMonths.map((ym) => {
-            const md = store.months[ym];
-            const mVarAct = (md.variableExpenses || []).reduce((s, i) => s + num(i.actual ?? 0), 0);
-            const mRem = salaryNum - (totalFixed + mVarAct);
+            const { fixed, variable, balance: mRem } = monthTotals(store.months[ym]);
             const isActive = ym === activeMonth;
             return (
               <button key={ym} onClick={() => setActiveMonth(ym)} className={`w-full flex items-center px-5 py-4 transition-colors ${isActive ? "bg-indigo-50" : "hover:bg-slate-50"}`}>
@@ -915,7 +830,7 @@ const HistoryScreen = ({ store, activeMonth, setActiveMonth, currentMonth, sorte
                   <p className={`font-semibold text-sm ${isActive ? "text-indigo-700" : "text-slate-700"}`}>
                     {formatMonthLabel(ym)}{ym === currentMonth && <span className="mr-2 text-[10px] bg-emerald-100 text-emerald-600 px-1.5 py-0.5 rounded-full">נוכחי</span>}
                   </p>
-                  <p className="text-xs text-slate-400 mt-0.5">הוצאות בפועל: ₪{(totalFixed + mVarAct).toLocaleString()}</p>
+                  <p className="text-xs text-slate-400 mt-0.5">הוצאות בפועל: ₪{(fixed + variable).toLocaleString()}</p>
                 </div>
                 <div className="text-left mr-3">
                   <p className={`text-base font-bold ${mRem >= 0 ? "text-emerald-600" : "text-red-500"}`}>{mRem >= 0 ? "+" : ""}₪{mRem.toLocaleString()}</p>
@@ -928,12 +843,7 @@ const HistoryScreen = ({ store, activeMonth, setActiveMonth, currentMonth, sorte
         </div>
       </div>
 
-      <div className="space-y-3">
-        <button onClick={() => exportCSV(salary, fixedExpenses, store.months)} className="w-full flex items-center justify-center gap-2 bg-white border border-slate-200 py-3 rounded-2xl text-slate-600 hover:border-indigo-300 hover:text-indigo-600 transition-colors text-sm font-medium">
-          <Download className="w-4 h-4" /> ייצוא כל הנתונים ל-CSV
-        </button>
-        <button onClick={handleReset} className="w-full py-3 bg-white border border-slate-200 rounded-2xl text-slate-400 text-xs hover:border-red-300 hover:text-red-400 transition-all">איפוס כל הנתונים</button>
-      </div>
+      <DataPanel store={store} onRestore={handleRestore} onReset={handleReset} />
     </div>
   );
 };
@@ -966,24 +876,114 @@ const BottomNav = ({ activeTab, setActiveTab }) => {
 
 // ─── App ──────────────────────────────────────────────────────────────────────
 
+const newId = () => Date.now() + Math.random();
+
+// Opens the stored data and makes sure the current month exists.
+function openStore() {
+  const loaded = loadStore();
+  if (loaded.error) return loaded;
+  const withCurrent = (s) => ensureMonth(s, currentBillingMonth());
+  try {
+    return { store: saveChange(withCurrent, loaded.store) };
+  } catch (e) {
+    return { store: withCurrent(loaded.store), saveError: errorText(e) };
+  }
+}
+
 export default function App() {
-  const [store, setStore] = useState(initStorage);
-  const [activeMonth, setActiveMonth] = useState(() => currentBillingMonth());
+  const [opened, setOpened] = useState(openStore);
+  const [notice, setNotice] = useState("");
+  const restore = (store) => {
+    try { replaceStore(store, "restore"); setOpened(openStore()); } catch (e) { setNotice(`השחזור לא נשמר. ${errorText(e)}`); }
+  };
+  return (
+    <ErrorBoundary>
+      {opened.error
+        ? <RecoveryScreen error={opened.error} raw={opened.raw} onRestore={restore} notice={notice} />
+        : <BudgetApp initialStore={opened.store} initialError={opened.saveError} />}
+    </ErrorBoundary>
+  );
+}
+
+function BudgetApp({ initialStore, initialError }) {
+  const [store, setStore] = useState(initialStore);
+  const storeRef = useRef(initialStore);
+  const show = (next) => { storeRef.current = next; setStore(next); };
+  const [saveError, setSaveError] = useState(initialError || "");
+  const [toast, setToast] = useState(null); // { text, undo? }
+  const [currentMonth, setCurrentMonth] = useState(() => currentBillingMonth());
+  const [activeMonth, setActiveMonth_] = useState(currentMonth);
   const [activeTab, setActiveTab] = useState("home");
 
-  useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(store)); }, [store]);
+  // The only way to change data. Returns false, with the screen unchanged, if saving failed.
+  const save = (change) => {
+    try {
+      show(saveChange(change, storeRef.current));
+      setSaveError("");
+      return true;
+    } catch (e) {
+      setSaveError(`השינוי לא נשמר. ${errorText(e)}`);
+      return false;
+    }
+  };
 
-  const currentMonth = currentBillingMonth();
+  // Another tab saved: show its data here too.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== KEYS.main) return;
+      const latest = readMain();
+      if (latest) show(latest);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  // Ask the browser not to clear the data when the device is low on space.
+  useEffect(() => { navigator.storage?.persist?.().catch(() => {}); }, []);
+
+  // The app may stay open across the 10th: move to the new month instead of recording into the old one.
+  useEffect(() => {
+    const check = () => {
+      const now = currentBillingMonth();
+      if (now === currentMonth) return;
+      save((s) => ensureMonth(s, now));
+      setCurrentMonth(now);
+      if (activeMonth === currentMonth) {
+        setActiveMonth(now);
+        setToast({ text: `התחיל חודש חדש: ${formatMonthLabel(now)}` });
+      }
+    };
+    const timer = setInterval(check, 30000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  });
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), 8000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   const isCurrentMonth = activeMonth === currentMonth;
   const isPastMonth = activeMonth < currentMonth;
 
-  const monthData = store.months[activeMonth] || emptyMonth();
-  const { salary, fixedExpenses } = store;
-  const { variableExpenses, savingGoal, categories } = { variableExpenses: [], savingGoal: "", categories: [], ...monthData };
+  const monthData = store.months[activeMonth] || newMonth(store);
+  const { salary, fixedExpenses, variableExpenses, savingGoal, categories } = monthData;
 
-  const setStore_ = (patch) => setStore((prev) => ({ ...prev, ...patch }));
-  const setMonthData = (patch) =>
-    setStore((prev) => ({ ...prev, months: { ...prev.months, [activeMonth]: { ...prev.months[activeMonth], ...patch } } }));
+  const saveMonth = (change) => save((s) => updateMonth(s, activeMonth, change));
+  const saveRecurring = (change) => save((s) => updateRecurring(s, activeMonth, change, currentMonth));
+
+  // Delete with undo.
+  const remove = (change, field, id, name) => {
+    let before, after;
+    if (!save((s) => { before = s; after = change(s); return after; })) return;
+    setToast({ text: `"${name}" נמחק`, undo: () => save(undoRemoval(before, after, field, id)) });
+  };
 
   const totalFixed = fixedExpenses.reduce((s, i) => s + num(i.amount), 0);
   const totalVariable = variableExpenses.reduce((s, i) => s + num(i.estimated), 0);
@@ -998,35 +998,38 @@ export default function App() {
   const savingGoalPct = num(savingGoal) > 0 ? Math.max(0, Math.min(100, (remainingActual / num(savingGoal)) * 100)) : 0;
   const actualPct = salaryNum > 0 ? Math.min(100, ((totalFixed + actualTotal) / salaryNum) * 100) : 0;
 
-  const autoEstimateMap = useMemo(() => {
-    const map = {};
-    variableExpenses.forEach((item) => { map[item.id] = calcAutoEstimate(item, store.months, activeMonth); });
-    return map;
-  }, [variableExpenses, store.months, activeMonth]);
-
   const sortedMonths = Object.keys(store.months).sort().reverse();
 
   const addNewMonth = (ym) => {
-    if (store.months[ym]) { setActiveMonth(ym); return; }
+    if (!isMonthKey(ym)) return false;
+    if (store.months[ym]) { setActiveMonth(ym); return true; }
     const templateVars = variableExpenses.map((item) => {
       const auto = calcAutoEstimate(item, store.months, ym);
       return { id: Date.now() + Math.random(), category: item.category, estimated: auto > 0 ? auto : item.estimated, actual: 0, estimatedManual: false, description: "", date: new Date().toISOString() };
     });
-    setStore((prev) => ({ ...prev, months: { ...prev.months, [ym]: { ...emptyMonth(), variableExpenses: templateVars } } }));
-    setActiveMonth(ym);
+    const saved = save((s) => (s.months[ym] ? s : updateMonth(s, ym, () => ({ variableExpenses: templateVars }))));
+    if (saved) setActiveMonth(ym);
+    return saved;
   };
 
   // salary
   const [editingSalary, setEditingSalary] = useState(false);
   const [salaryDraft, setSalaryDraft] = useState("");
   const openSalaryEdit = () => { setSalaryDraft(salary); setEditingSalary(true); };
-  const commitSalary = () => { setStore_({ salary: parseFloat(salaryDraft) || "" }); setEditingSalary(false); };
+  const commitSalary = () => { const value = parseFloat(salaryDraft) || ""; if (saveRecurring(() => ({ salary: value }))) setEditingSalary(false); };
 
   // saving goal
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState("");
   const openGoalEdit = () => { setGoalDraft(savingGoal); setEditingGoal(true); };
-  const commitGoal = () => { setMonthData({ savingGoal: parseFloat(goalDraft) || "" }); setEditingGoal(false); };
+  const commitGoal = () => { const value = parseFloat(goalDraft) || ""; if (saveMonth(() => ({ savingGoal: value }))) setEditingGoal(false); };
+
+  // A half-typed salary or goal belongs to the month it was opened in.
+  function setActiveMonth(ym) {
+    setEditingSalary(false);
+    setEditingGoal(false);
+    setActiveMonth_(ym);
+  }
 
   // add fixed
   const [addFixedModal, setAddFixedModal] = useState(false);
@@ -1034,8 +1037,8 @@ export default function App() {
   const openAddFixed = () => { setAddFixedForm({ category: "", amount: "" }); setAddFixedModal(true); };
   const commitAddFixed = () => {
     if (!addFixedForm.category.trim() || !addFixedForm.amount) return;
-    setStore_({ fixedExpenses: [...fixedExpenses, { id: Date.now(), category: addFixedForm.category.trim(), amount: parseFloat(addFixedForm.amount) || 0 }] });
-    setAddFixedModal(false);
+    const item = { id: newId(), category: addFixedForm.category.trim(), amount: parseFloat(addFixedForm.amount) || 0 };
+    if (saveRecurring((m) => ({ fixedExpenses: [...(m.fixedExpenses || []), item] }))) setAddFixedModal(false);
   };
 
   // add variable
@@ -1045,26 +1048,28 @@ export default function App() {
   const commitAddVar = () => {
     if (!addVarForm.category.trim()) return;
     const auto = calcAutoEstimate({ category: addVarForm.category, estimatedManual: false }, store.months, activeMonth);
-    setMonthData({
-      variableExpenses: [...variableExpenses, {
-        id: Date.now(),
-        category: addVarForm.category.trim(),
-        estimated: auto ?? 0,
-        actual: parseFloat(addVarForm.actual) || 0,
-        estimatedManual: false,
-        description: addVarForm.description || "",
-        date: new Date().toISOString(),
-      }],
-    });
-    setAddVarModal(false);
+    const item = {
+      id: newId(),
+      category: addVarForm.category.trim(),
+      estimated: auto ?? 0,
+      actual: parseFloat(addVarForm.actual) || 0,
+      estimatedManual: false,
+      description: addVarForm.description || "",
+      date: new Date().toISOString(),
+    };
+    if (saveMonth((m) => ({ variableExpenses: [...m.variableExpenses, item] }))) setAddVarModal(false);
   };
 
-  const editFixed = (u) => setStore_({ fixedExpenses: fixedExpenses.map((i) => (i.id === u.id ? u : i)) });
-  const deleteFixed = (id) => setStore_({ fixedExpenses: fixedExpenses.filter((i) => i.id !== id) });
-  const editVariable = (u) => setMonthData({ variableExpenses: variableExpenses.map((i) => (i.id === u.id ? u : i)) });
-  const deleteVariable = (id) => setMonthData({ variableExpenses: variableExpenses.filter((i) => i.id !== id) });
+  const editFixed = (u) => saveRecurring((m) => ({ fixedExpenses: withItem(m.fixedExpenses || [], u) }));
+  const deleteFixed = (item) => remove(
+    (s) => updateRecurring(s, activeMonth, (m) => ({ fixedExpenses: withoutItem(m.fixedExpenses || [], item.id) }), currentMonth),
+    "fixedExpenses", item.id, item.category);
+  const editVariable = (u) => saveMonth((m) => ({ variableExpenses: withItem(m.variableExpenses, u) }));
+  const deleteVariable = (item) => remove(
+    (s) => updateMonth(s, activeMonth, (m) => ({ variableExpenses: withoutItem(m.variableExpenses, item.id) })),
+    "variableExpenses", item.id, item.description || item.category);
   const addExpenseToVariable = (id, amount) =>
-    setMonthData({ variableExpenses: variableExpenses.map((i) => i.id === id ? { ...i, actual: num(i.actual) + amount } : i) });
+    saveMonth((m) => ({ variableExpenses: m.variableExpenses.map((i) => (i.id === id ? { ...i, actual: num(i.actual) + amount } : i)) }));
 
   // budget categories
   const [catModal, setCatModal] = useState(false);
@@ -1072,22 +1077,33 @@ export default function App() {
   const openAddCat = () => { setCatForm({ name: "", budget: "" }); setCatModal(true); };
   const commitAddCat = () => {
     if (!catForm.name.trim() || !catForm.budget) return;
-    setMonthData({ categories: [...categories, { id: Date.now(), name: catForm.name.trim(), budget: parseFloat(catForm.budget) || 0, spent: 0 }] });
-    setCatModal(false);
+    const item = { id: newId(), name: catForm.name.trim(), budget: parseFloat(catForm.budget) || 0, spent: 0 };
+    if (saveMonth((m) => ({ categories: [...m.categories, item] }))) setCatModal(false);
   };
-  const editCat = (u) => setMonthData({ categories: categories.map((c) => (c.id === u.id ? u : c)) });
-  const deleteCat = (id) => setMonthData({ categories: categories.filter((c) => c.id !== id) });
+  const editCat = (u) => saveMonth((m) => ({ categories: withItem(m.categories, u) }));
+  const deleteCat = (cat) => remove(
+    (s) => updateMonth(s, activeMonth, (m) => ({ categories: withoutItem(m.categories, cat.id) })),
+    "categories", cat.id, cat.name);
 
   // new month modal
   const [newMonthModal, setNewMonthModal] = useState(false);
   const [newMonthVal, setNewMonthVal] = useState(currentMonth);
 
-  // reset
-  const handleReset = () => {
-    if (window.confirm("למחוק את כל הנתונים ולהתחיל מחדש?")) {
-      setStore({ salary: "", fixedExpenses: [], months: { [currentMonth]: emptyMonth() } });
+  // restore and reset: both keep a safety copy of what they replace
+  const replaceAll = (next, reason, text) => {
+    try {
+      show(replaceStore(ensureMonth(next, currentMonth), reason));
+      setSaveError("");
       setActiveMonth(currentMonth);
-      localStorage.removeItem(STORAGE_KEY);
+      setToast({ text });
+    } catch (e) {
+      setSaveError(`הפעולה לא בוצעה. ${errorText(e)}`);
+    }
+  };
+  const handleRestore = (next) => replaceAll(next, "restore", "הנתונים שוחזרו");
+  const handleReset = () => {
+    if (window.confirm("למחוק את כל הנתונים ולהתחיל מחדש? עותק של הנתונים הנוכחיים יישאר במכשיר, ואפשר יהיה לחזור אליו ממסך ההיסטוריה.")) {
+      replaceAll(emptyStore(), "reset", "הנתונים אופסו");
     }
   };
 
@@ -1130,6 +1146,7 @@ export default function App() {
         )}
         {activeTab === "budget" && (
           <BudgetScreen
+            activeMonth={activeMonth} isPastMonth={isPastMonth}
             categories={categories} fixedExpenses={fixedExpenses}
             editCat={editCat} deleteCat={deleteCat} openAddCat={openAddCat}
             editFixed={editFixed} deleteFixed={deleteFixed} openAddFixed={openAddFixed}
@@ -1146,16 +1163,31 @@ export default function App() {
         {activeTab === "history" && (
           <HistoryScreen
             store={store} activeMonth={activeMonth} setActiveMonth={setActiveMonth}
-            currentMonth={currentMonth} sortedMonths={sortedMonths} addNewMonth={addNewMonth}
-            totalFixed={totalFixed} salaryNum={salaryNum}
-            newMonthModal={newMonthModal} setNewMonthModal={setNewMonthModal}
-            newMonthVal={newMonthVal} setNewMonthVal={setNewMonthVal}
-            handleReset={handleReset} exportCSV={exportCSV} salary={salary} fixedExpenses={fixedExpenses}
+            currentMonth={currentMonth} sortedMonths={sortedMonths}
+            setNewMonthModal={setNewMonthModal} setNewMonthVal={setNewMonthVal}
+            handleReset={handleReset} handleRestore={handleRestore}
           />
         )}
       </main>
 
       <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+
+      {saveError && (
+        <div role="alert" className="fixed top-0 inset-x-0 z-[60] bg-red-600 text-white text-sm">
+          <div className="max-w-lg mx-auto px-5 py-3 flex items-center gap-3">
+            <span className="flex-1">{saveError}</span>
+            <button onClick={() => setSaveError("")} aria-label="סגירת ההודעה" className="p-2"><X className="w-4 h-4" /></button>
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div role="status" className="fixed bottom-20 inset-x-0 z-40 px-4 pointer-events-none">
+          <div className="max-w-lg mx-auto bg-slate-800 text-white text-sm rounded-2xl shadow-lg px-4 py-2 flex items-center gap-3 pointer-events-auto">
+            <span className="flex-1 truncate">{toast.text}</span>
+            {toast.undo && <button onClick={() => { if (toast.undo()) setToast(null); }} className="font-bold text-indigo-200 px-3 py-2">ביטול מחיקה</button>}
+          </div>
+        </div>
+      )}
 
       {/* Modals */}
       {addFixedModal && (
@@ -1212,7 +1244,7 @@ export default function App() {
           <p className="text-xs text-slate-400">הוצאות קבועות יועתקו אוטומטית לחודש החדש.</p>
           <div className="flex gap-3 pt-1">
             <button onClick={() => setNewMonthModal(false)} className="flex-1 py-2 border border-slate-200 rounded-xl text-sm text-slate-500 hover:bg-slate-50">ביטול</button>
-            <button onClick={() => { addNewMonth(newMonthVal); setNewMonthModal(false); }} className="flex-1 py-2 bg-indigo-600 rounded-xl text-sm text-white font-medium hover:bg-indigo-700">צור חודש</button>
+            <button disabled={!isMonthKey(newMonthVal)} onClick={() => { if (addNewMonth(newMonthVal)) setNewMonthModal(false); }} className="disabled:opacity-40 flex-1 py-2 bg-indigo-600 rounded-xl text-sm text-white font-medium hover:bg-indigo-700">צור חודש</button>
           </div>
         </Modal>
       )}
