@@ -21,3 +21,14 @@ export const Field = ({ label, children }) => (
 );
 
 export const inputCls = "w-full border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300";
+export const cellInputCls = "w-20 border border-indigo-200 rounded-lg px-2 py-1 text-sm text-left text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300";
+
+export const CATEGORY_COLORS = {
+  מזון: "#fbbf24",
+  דלק: "#60a5fa",
+  בילויים: "#f87171",
+  קניות: "#a78bfa",
+  בריאות: "#34d399",
+  תחבורה: "#fb923c",
+  אחר: "#94a3b8",
+};
