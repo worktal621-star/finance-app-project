@@ -26,12 +26,18 @@ import {
   AlertCircle,
   Sparkles,
 } from "lucide-react";
+import {
+  SYSTEM_CATEGORIES,
+  calcAutoEstimate,
+  currentBillingMonth,
+  formatMonthLabel,
+  num,
+  resolveSystemCategory,
+} from "./lib/finance";
 
 // ─── constants ────────────────────────────────────────────────────────────────
 
 const STORAGE_KEY = "budget-app-v2";
-const SYSTEM_CATEGORIES = ["מזון", "דלק", "בילויים", "קניות", "בריאות", "תחבורה", "אחר"];
-
 const CATEGORY_COLORS = {
   מזון: "#fbbf24",
   דלק: "#60a5fa",
@@ -41,48 +47,6 @@ const CATEGORY_COLORS = {
   תחבורה: "#fb923c",
   אחר: "#94a3b8",
 };
-
-// ─── date helpers ─────────────────────────────────────────────────────────────
-
-function currentBillingMonth() {
-  const d = new Date();
-  if (d.getDate() >= 10) {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-  }
-  const prev = new Date(d.getFullYear(), d.getMonth() - 1, 1);
-  return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function formatMonthLabel(ym) {
-  const [y, m] = ym.split("-");
-  const names = ["ינואר","פברואר","מרץ","אפריל","מאי","יוני","יולי","אוגוסט","ספטמבר","אוקטובר","נובמבר","דצמבר"];
-  return `${names[parseInt(m, 10) - 1]} ${y}`;
-}
-
-function num(v) {
-  const n = parseFloat(v);
-  return isNaN(n) ? 0 : n;
-}
-
-// ─── category helpers ─────────────────────────────────────────────────────────
-
-function resolveSystemCategory(name) {
-  if (!name) return "אחר";
-  const lower = name.trim().toLowerCase();
-  const match = SYSTEM_CATEGORIES.find((sc) => lower.includes(sc.toLowerCase()));
-  return match || "אחר";
-}
-
-function calcAutoEstimate(item, months, beforeMonth) {
-  if (item.estimatedManual) return num(item.estimated);
-  const sysCategory = resolveSystemCategory(item.category);
-  const sorted = Object.keys(months).filter((ym) => ym < beforeMonth).sort().reverse().slice(0, 3);
-  const actuals = sorted
-    .flatMap((ym) => (months[ym].variableExpenses || []).filter((e) => resolveSystemCategory(e.category) === sysCategory).map((e) => num(e.actual)))
-    .filter((v) => v > 0);
-  if (actuals.length === 0) return 0;
-  return Math.round(actuals.reduce((s, v) => s + v, 0) / actuals.length);
-}
 
 // ─── migration ────────────────────────────────────────────────────────────────
 
@@ -1004,7 +968,7 @@ const BottomNav = ({ activeTab, setActiveTab }) => {
 
 export default function App() {
   const [store, setStore] = useState(initStorage);
-  const [activeMonth, setActiveMonth] = useState(currentBillingMonth);
+  const [activeMonth, setActiveMonth] = useState(() => currentBillingMonth());
   const [activeTab, setActiveTab] = useState("home");
 
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(store)); }, [store]);
