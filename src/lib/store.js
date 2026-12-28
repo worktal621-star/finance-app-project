@@ -43,9 +43,12 @@ export function emptyStore() {
   return { schemaVersion: SCHEMA_VERSION, salary: "", fixedExpenses: [], months: {} };
 }
 
-export function newMonth(store) {
+// Spending limits carry over from the month before it. The saving goal does not.
+export function newMonth(store, ym) {
+  const previous = Object.keys(store.months).filter((key) => key < ym).sort().pop();
+  const limits = store.months[previous]?.categories || [];
   return {
-    variableExpenses: [], savingGoal: "", categories: [],
+    variableExpenses: [], savingGoal: "", categories: limits.map((c) => ({ ...c, spent: 0 })),
     salary: store.salary ?? "", fixedExpenses: clone(store.fixedExpenses || []),
   };
 }
@@ -122,11 +125,11 @@ export function compareMigration(v2, v3) {
 // ─── edits ───────────────────────────────────────────────────────────────────
 
 export function ensureMonth(store, ym) {
-  return store.months[ym] ? store : { ...store, months: { ...store.months, [ym]: newMonth(store) } };
+  return store.months[ym] ? store : { ...store, months: { ...store.months, [ym]: newMonth(store, ym) } };
 }
 
 export function updateMonth(store, ym, change) {
-  const month = store.months[ym] || newMonth(store);
+  const month = store.months[ym] || newMonth(store, ym);
   return { ...store, months: { ...store.months, [ym]: { ...month, ...change(month) } } };
 }
 

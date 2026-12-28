@@ -124,6 +124,16 @@ describe("salary and fixed expenses", () => {
     expect(salaries(s)).toEqual({ "2026-09": 10000, "2026-10": 10000, "2026-12": 12000, "2027-01": 12000 });
   });
 
+  test("a new month takes the limits of the month before it, and no saving goal", () => {
+    const before = toV3(v2Store());
+    const s = ensureMonth(before, "2027-02");
+    expect(s.months["2027-02"].categories).toEqual([{ id: 41, name: "מזון", budget: 1000, spent: 0 }]);
+    expect(s.months["2027-02"].savingGoal).toBe("");
+    expect(s.months["2026-12"]).toEqual(before.months["2026-12"]);
+    expect(ensureMonth(s, "2026-11").months["2026-11"].categories).toEqual([]); // the month before it had none
+    expect(ensureMonth({ salary: "", fixedExpenses: [], months: {} }, "2026-12").months["2026-12"].categories).toEqual([]);
+  });
+
   test("editing a past month changes only that month", () => {
     const s = updateRecurring(toV3(v2Store()), "2026-10", raise, "2026-12");
     expect(salaries(s)).toEqual({ "2026-09": 10000, "2026-10": 12000, "2026-12": 10000 });

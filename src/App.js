@@ -119,7 +119,7 @@ function BudgetApp({ initialStore, initialError }) {
 
   const isPastMonth = activeMonth < currentMonth;
 
-  const monthData = store.months[activeMonth] || newMonth(store);
+  const monthData = store.months[activeMonth] || newMonth(store, activeMonth);
   const { salary, fixedExpenses, variableExpenses, savingGoal } = monthData;
 
   const saveMonth = (change) => save((s) => updateMonth(s, activeMonth, change));
@@ -345,7 +345,7 @@ function BudgetApp({ initialStore, initialError }) {
       {newMonthModal && (
         <Modal title="הוספת חודש" onClose={() => setNewMonthModal(false)}>
           <Field label="בחר חודש"><input className={inputCls} type="month" value={newMonthVal} onChange={(e) => setNewMonthVal(e.target.value)} /></Field>
-          <p className="text-sm text-slate-600">הוצאות קבועות יועתקו אוטומטית לחודש החדש.</p>
+          <p className="text-sm text-slate-600">ההוצאות הקבועות והתקרות יועתקו לחודש החדש.</p>
           {modalButtons(() => setNewMonthModal(false), () => { if (addNewMonth(newMonthVal)) setNewMonthModal(false); }, "צור חודש", !isMonthKey(newMonthVal))}
         </Modal>
       )}
